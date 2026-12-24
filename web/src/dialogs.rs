@@ -30,7 +30,7 @@ fn close(state: AppState) {
 }
 
 /// Accepts a full invite link or a bare code.
-fn invite_code(input: &str) -> String {
+pub fn invite_code(input: &str) -> String {
     let s = input.trim().trim_end_matches('/');
     s.rsplit('/').next().unwrap_or(s).to_string()
 }
@@ -269,6 +269,7 @@ fn InviteDialog(ws: i64) -> impl IntoView {
     let picked = RwSignal::new(Vec::<i64>::new());
     let link = RwSignal::new(None::<String>);
     let copied = RwSignal::new(false);
+    let link_input = NodeRef::<leptos::html::Input>::new();
     let err = RwSignal::new(None::<String>);
     let busy = RwSignal::new(false);
     let ws_name = state.workspaces.with_untracked(|w| w.iter().find(|w| w.id == ws).map(|w| w.name.clone()));
@@ -296,8 +297,17 @@ fn InviteDialog(ws: i64) -> impl IntoView {
     };
     let copy = move |_| {
         if let Some(l) = link.get_untracked() {
-            let _ = window().navigator().clipboard().write_text(&l);
-            copied.set(true);
+            // Select it too, so Ctrl+C works if the clipboard isn't available.
+            if let Some(i) = link_input.get_untracked() {
+                i.select();
+            }
+            let done = window().navigator().clipboard().write_text(&l);
+            spawn_local(async move {
+                match wasm_bindgen_futures::JsFuture::from(done).await {
+                    Ok(_) => copied.set(true),
+                    Err(_) => err.set(Some("Couldn't copy it. Press Ctrl+C to copy the selected link.".into())),
+                }
+            });
         }
     };
     let reset = move || {
@@ -343,7 +353,7 @@ fn InviteDialog(ws: i64) -> impl IntoView {
                 {move || match link.get() {
                     Some(l) => view! {
                         <div class="copy-row">
-                            <input readonly prop:value=l on:focus=|e| { let _ = event_target::<web_sys::HtmlInputElement>(&e).select(); } />
+                            <input node_ref=link_input readonly prop:value=l on:focus=|e| { let _ = event_target::<web_sys::HtmlInputElement>(&e).select(); } />
                             <button type="button" class="primary" on:click=copy>{move || if copied.get() { "Copied" } else { "Copy" }}</button>
                         </div>
                         <p class="muted small">"Anyone with this link can join for the next 7 days."</p>

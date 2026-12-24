@@ -194,7 +194,7 @@ make check  # everything before a merge: Go tests, web build + size budget, brow
             # (spins up its own server on :8091 and a throwaway database; needs `make db`)
 make test   # Go API tests only
 make e2e    # browser tests against an already running server (MEOWN_URL to point elsewhere)
-make size   # gzipped web client size vs. its budget (WEB_BUDGET_KB, default 290)
+make size   # gzipped web client size vs. its budget (WEB_BUDGET_KB, default 295)
 make nix-check  # Nix builds and a VM test of a whole server (needs KVM)
 ```
 

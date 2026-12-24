@@ -73,7 +73,10 @@ pub fn Avatar(user: User, #[prop(optional)] small: bool) -> impl IntoView {
 #[component]
 fn Login() -> impl IntoView {
     let state = expect_context::<AppState>();
-    let signup = RwSignal::new(false);
+    // An invite link most likely brings someone new.
+    let invite = RwSignal::new(state.pending_invite.get_untracked().unwrap_or_default());
+    let invited = !invite.get_untracked().is_empty();
+    let signup = RwSignal::new(invited);
     let username = RwSignal::new(String::new());
     let password = RwSignal::new(String::new());
     let error = RwSignal::new(None::<String>);
@@ -90,6 +93,10 @@ fn Login() -> impl IntoView {
         error.set(None);
         if desktop {
             api::set_server(&server.get_untracked());
+        }
+        if signup.get_untracked() {
+            let code = dialogs::invite_code(&invite.get_untracked());
+            state.pending_invite.set((!code.is_empty()).then_some(code));
         }
         let (u, p, is_signup) = (username.get_untracked(), password.get_untracked(), signup.get_untracked());
         spawn_local(async move {
@@ -110,7 +117,12 @@ fn Login() -> impl IntoView {
         <main class="login">
             <form class="card" on:submit=submit>
                 <h1>"meown"</h1>
-                <p class="muted">{move || if signup.get() { "Create your account" } else { "Welcome back" }}</p>
+                <p class="muted">{move || match (signup.get(), invited) {
+                    (true, true) => "You're invited! Create your account to join.",
+                    (true, false) => "Create your account",
+                    (false, true) => "Sign in to accept your invite.",
+                    _ => "Welcome back",
+                }}</p>
                 {desktop.then(|| view! {
                     <label class="field">
                         <span class="muted small">"Server"</span>
@@ -123,6 +135,17 @@ fn Login() -> impl IntoView {
                 <input type="password" placeholder="Password"
                     autocomplete=move || if signup.get() { "new-password" } else { "current-password" }
                     prop:value=password on:input=move |e| password.set(event_target_value(&e)) />
+                <Show when=move || signup.get()>
+                    <input placeholder="Invite link or code" autocomplete="off"
+                        prop:value=invite on:input=move |e| {
+                            let v = event_target_value(&e);
+                            // A full link also says which server to join.
+                            if let Some((origin, _)) = v.trim().split_once("/invite/").filter(|(o, _)| desktop && o.starts_with("http")) {
+                                server.set(origin.to_string());
+                            }
+                            invite.set(v);
+                        } />
+                </Show>
                 <Show when=move || error.with(Option::is_some)>
                     <p class="error">{move || error.get()}</p>
                 </Show>
@@ -149,6 +172,7 @@ fn Chat() -> impl IntoView {
     Effect::new(move |_| {
         if let Some(code) = state.pending_invite.get() {
             state.pending_invite.set(None);
+            let _ = window().history().and_then(|h| h.replace_state_with_url(&wasm_bindgen::JsValue::NULL, "", Some("/")));
             dialog.set(Some(Dialog::Join(code)));
         }
     });

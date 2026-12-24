@@ -13,6 +13,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
 gloo-net = { version = "0.6", default-features = false, features = ["http", "json"] }
 wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
 js-sys = "0.3"
 web-sys = { version = "0.3", features = ["WebSocket", "MessageEvent", "CloseEvent", "Storage", "Window", "Crypto", "HtmlDivElement", "HtmlTextAreaElement", "HtmlInputElement", "KeyboardEvent", "Document", "console", "Location", "Notification", "NotificationOptions", "NotificationPermission", "History", "Navigator", "Clipboard", "XmlHttpRequest", "XmlHttpRequestUpload", "XmlHttpRequestEventTarget", "ProgressEvent", "File", "FileList", "Blob", "Url", "DataTransfer", "DragEvent", "ClipboardEvent", "HtmlImageElement", "HtmlElement", "Element", "ScrollIntoViewOptions", "ScrollLogicalPosition"] }
 

@@ -159,12 +159,10 @@ impl AppState {
         let saved = storage()
             .and_then(|s| s.get_item(SESSION_KEY).ok().flatten())
             .and_then(|s| serde_json::from_str::<Session>(&s).ok());
-        // /invite/<code> links: remember the code and show a clean URL.
+        // /invite/<code> links: remember the code. The URL keeps it until the user is signed in,
+        // so a refresh on the sign-up screen doesn't lose the invite.
         let path = window().location().pathname().unwrap_or_default();
         let invite = path.strip_prefix("/invite/").filter(|c| !c.is_empty()).map(str::to_string);
-        if invite.is_some() {
-            let _ = window().history().and_then(|h| h.replace_state_with_url(&wasm_bindgen::JsValue::NULL, "", Some("/")));
-        }
         let state = AppState {
             session: RwSignal::new(saved),
             convs: RwSignal::new(vec![]),

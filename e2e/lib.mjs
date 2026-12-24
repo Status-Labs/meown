@@ -15,7 +15,12 @@ export async function page(name, { expect = [], ...opts } = {}) {
 }
 export async function signup(p, user, path = '/') {
   await p.goto(URL + path);
-  await p.click('button.link');
+  if (path.startsWith('/invite/')) { // a refresh before signing up keeps the invite
+    await p.waitForSelector('text=invited');
+    await p.reload();
+    await p.waitForSelector('text=invited');
+  }
+  if (!path.startsWith('/invite/')) await p.click('button.link'); // invite links open on sign-up
   await p.fill('input[placeholder=Username]', user);
   await p.fill('input[type=password]', 'password1');
   await p.click('button.primary');
