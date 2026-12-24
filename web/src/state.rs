@@ -679,7 +679,7 @@ impl AppState {
         self.notify(m);
     }
 
-        fn notify(&self, m: &Message) {
+    fn notify(&self, m: &Message) {
         if focused() && self.selected.get_untracked() == Some(m.conversation_id) {
             return;
         }
@@ -692,7 +692,18 @@ impl AppState {
         let opts = web_sys::NotificationOptions::new();
         opts.set_body(&m.summary());
         opts.set_tag(&format!("conv-{}", m.conversation_id));
-        let _ = web_sys::Notification::new_with_options(&author.unwrap_or_else(|| "New message".into()), &opts);
+        let Ok(n) = web_sys::Notification::new_with_options(&author.unwrap_or_else(|| "New message".into()), &opts) else { return };
+        // Clicking it opens the conversation. (In the desktop app, desktop.js calls this.)
+        let (s, conv, shown) = (*self, m.conversation_id, n.clone());
+        n.set_onclick(Some(Closure::once_into_js(move || {
+            let _ = window().focus();
+            shown.close();
+            if s.session.with_untracked(Option::is_some) {
+                s.dialog.set(None);
+                s.lightbox.set(None);
+                s.select(conv);
+            }
+        }).unchecked_ref()));
     }
 
     // ---- actions ----

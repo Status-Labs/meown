@@ -9,6 +9,11 @@ await d.addInitScript(({ server }) => {
   localStorage.setItem('meown.server', server);
   window.__calls = [];
   window.__invite = null;
+  window.__shown = [];
+  window.Notification = class { // the shell's, which only shows them
+    static permission = 'granted';
+    constructor(title, options) { window.__shown.push(options); }
+  };
   window.__TAURI_INTERNALS__ = {
     invoke: async (cmd, args) => {
       window.__calls.push([cmd, args]);
@@ -39,6 +44,21 @@ await d.click(`.conv:has-text("bob${sfx}")`);
 await d.waitForFunction(() => window.__calls.filter(c => c[0] === 'set_unread').at(-1)[1].count === 0);
 step('unread count goes to set_unread (2, then 0 after reading)');
 
+// Clicking a notification opens its conversation. The shell reports the id it was given.
+const own = await page('owner');
+await signup(own, 'own' + sfx);
+await d.keyboard.press('Control+k');
+await d.fill('.switcher input', 'own' + sfx);
+await d.waitForSelector(`.switcher li:has-text("@own${sfx}")`);
+await d.keyboard.press('Enter');
+await d.waitForSelector(`.conversation header:has-text("own${sfx}")`);
+const before = await d.evaluate(() => window.__shown.length);
+await send(b, 'over here');
+await d.waitForFunction(n => window.__shown.length > n, before);
+await d.evaluate(() => window.__meownNotificationClick(window.__shown.at(-1).id));
+await d.waitForSelector(`.conversation header:has-text("bob${sfx}")`);
+step('clicking a notification opens its conversation');
+
 // Links that would open a tab go to the system browser instead.
 await d.setInputFiles('input[type=file]', { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('hello') });
 await d.waitForSelector('.tray .chip.done');
@@ -54,8 +74,6 @@ if (d.context().pages().length !== pagesBefore) throw new Error('a tab opened in
 step('file links open in the system browser with the absolute signed URL');
 
 // A meown://invite link: the shell holds the code and pokes the page.
-const own = await page('owner');
-await signup(own, 'own' + sfx);
 await own.click('text=+ New workspace');
 await own.fill('.modal input', 'Desk ' + sfx);
 await own.click('.modal button.primary');

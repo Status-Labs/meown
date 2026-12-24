@@ -65,7 +65,8 @@ What has been built, why, and what is left.
 - [x] Links and downloads open in the system browser
 - [x] Desktop glue as an injected script (no web bundle cost), tested in e2e/desktop.mjs; shell unit tests
 - [x] Linux .deb (3 MB) and AppImage (85 MB) build with `make desktop` (Mac/Windows signing deferred to infra)
-- Follow-ups: clicking a notification opens its conversation; "Open in desktop app" on web invite pages
+- [x] Clicking a notification opens its conversation, on the web too (2026-12-24)
+- Follow-ups: "Open in desktop app" on web invite pages
 
 ## D1 Deployment (done 2026-12-23)
 - [x] Server settings: Tigris/S3 file storage, signup modes, sign-in rate limits, `/readyz`,

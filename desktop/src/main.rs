@@ -10,6 +10,7 @@ use tauri::menu::{MenuBuilder, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, State, WindowEvent};
 use tauri_plugin_deep_link::DeepLinkExt;
+use tauri_plugin_notification::NotificationExt;
 
 /// The invite code from the last meown://invite/<code> link, until the UI takes it.
 #[derive(Default)]
@@ -164,6 +165,16 @@ fn main() {
             }
             let h = handle.clone();
             app.deep_link().on_open_url(move |e| open_urls(&h, e.urls().into_iter().map(|u| u.to_string())));
+
+            // Clicking a notification shows the window and opens its conversation.
+            let h = handle.clone();
+            app.notification().on_action(move |a| {
+                let Some(n) = a.notification() else { return };
+                show(&h);
+                if let Some(w) = h.get_webview_window("main") {
+                    let _ = w.eval(format!("window.__meownNotificationClick && window.__meownNotificationClick({})", n.id()));
+                }
+            })?;
 
             let plain = app.default_window_icon().cloned().expect("app icon").to_owned();
             let badged = with_dot(&plain);

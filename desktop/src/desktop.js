@@ -17,6 +17,30 @@
     }
   }, true);
 
+  // The shell's Notification can't report clicks. Give each conversation (tag) a fixed id: the
+  // shell sends it back when a notification is clicked, and the latest one's onclick runs.
+  const Shell = window.Notification;
+  if (Shell) {
+    const ids = new Map(), latest = new Map();
+    window.Notification = class {
+      constructor(title, options = {}) {
+        const tag = options.tag || title;
+        if (!ids.has(tag)) ids.set(tag, ids.size + 1);
+        const id = ids.get(tag);
+        latest.set(id, this);
+        new Shell(title, { ...options, id });
+      }
+      close() {}
+      static requestPermission() { return Shell.requestPermission(); }
+      static get permission() { return Shell.permission; }
+      static set permission(p) { Shell.permission = p; }
+    };
+    window.__meownNotificationClick = id => {
+      const n = latest.get(id);
+      if (n && n.onclick) n.onclick();
+    };
+  }
+
   // Closing the window keeps Meown in the tray; Ctrl+Q quits.
   addEventListener('keydown', e => {
     if (e.ctrlKey && !e.shiftKey && e.key.toLowerCase() === 'q') call('quit');

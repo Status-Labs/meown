@@ -2,7 +2,7 @@
 # Prints the gzipped size of the web client and fails if it is over budget.
 set -euo pipefail
 # 250 at M2; M3-M4 features took it to 292; M5 cut 19 KB and spent 9 KB on the
-# instant-start cache; M7 slash commands and bot badges added 6 KB; the invite sign-up flow 2 KB. A nightly
+# instant-start cache; M7 slash commands and bot badges added 6 KB; the invite sign-up flow and notification clicks 3 KB. A nightly
 # build-std release build is ~10% smaller (docs/ROADMAP.md, M5).
 budget_kb=${WEB_BUDGET_KB:-295}
 cd "$(dirname "$0")/../web/dist"
