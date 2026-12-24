@@ -1,0 +1,9 @@
+web/dist/
+web/target/
+*.gz
+node_modules/
+server/data/
+bin/
+__pycache__/
+result
+result-*

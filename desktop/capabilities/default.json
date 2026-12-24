@@ -1,0 +1,13 @@
+{
+  "identifier": "default",
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    "core:default",
+    "notification:default",
+    "window-state:default",
+    "deep-link:default",
+    "opener:allow-open-url"
+  ]
+}

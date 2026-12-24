@@ -1,0 +1,4 @@
+# erase_components: Leptos type-erases component views instead of generating
+# code per component; ~6% smaller WASM with the same behaviour.
+[target.wasm32-unknown-unknown]
+rustflags = ["--cfg", "erase_components"]

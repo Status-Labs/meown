@@ -1,0 +1,79 @@
+// The desktop glue (desktop/src/desktop.js) in the real UI, with the Tauri bridge stubbed:
+// the app runs in desktop mode (absolute server URL), and every shell call is recorded.
+import { readFileSync } from 'node:fs';
+import { URL, page, signup, send, step, finish, sfx } from './lib.mjs';
+
+const glue = readFileSync(new globalThis.URL('../desktop/src/desktop.js', import.meta.url), 'utf8');
+const d = await page('desktop');
+await d.addInitScript(({ server }) => {
+  localStorage.setItem('meown.server', server);
+  window.__calls = [];
+  window.__invite = null;
+  window.__TAURI_INTERNALS__ = {
+    invoke: async (cmd, args) => {
+      window.__calls.push([cmd, args]);
+      if (cmd === 'take_invite') { const c = window.__invite; window.__invite = null; return c; }
+      return null;
+    },
+  };
+}, { server: URL });
+await d.addInitScript(glue);
+const calls = (cmd) => d.evaluate(c => window.__calls.filter(x => x[0] === c).map(x => x[1]), cmd);
+
+await signup(d, 'desk' + sfx);
+await d.waitForSelector('.login', { state: 'detached' });
+if (!(await calls('take_invite')).length) throw new Error('take_invite not called on startup');
+step('desktop mode signs in against the server URL; startup asks for a pending invite');
+
+// Unread count -> tray badge, from the "(n) Meown" title.
+const b = await page('bob');
+await signup(b, 'bob' + sfx);
+await b.keyboard.press('Control+k');
+await b.fill('.switcher input', 'desk' + sfx);
+await b.waitForSelector(`.switcher li:has-text("@desk${sfx}")`);
+await b.keyboard.press('Enter');
+await send(b, 'ping one');
+await send(b, 'ping two');
+await d.waitForFunction(() => window.__calls.some(c => c[0] === 'set_unread' && c[1].count === 2));
+await d.click(`.conv:has-text("bob${sfx}")`);
+await d.waitForFunction(() => window.__calls.filter(c => c[0] === 'set_unread').at(-1)[1].count === 0);
+step('unread count goes to set_unread (2, then 0 after reading)');
+
+// Links that would open a tab go to the system browser instead.
+await d.setInputFiles('input[type=file]', { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('hello') });
+await d.waitForSelector('.tray .chip.done');
+await d.click('.composer textarea');
+await d.keyboard.press('Enter');
+const link = '.msg a.file:has-text("notes.txt")';
+await d.waitForSelector(link);
+const pagesBefore = d.context().pages().length;
+await d.click(link);
+const opened = await calls('plugin:opener|open_url');
+if (opened.length !== 1 || !opened[0].url.startsWith(URL + '/api/v1/files/')) throw new Error('open_url: ' + JSON.stringify(opened));
+if (d.context().pages().length !== pagesBefore) throw new Error('a tab opened inside the app');
+step('file links open in the system browser with the absolute signed URL');
+
+// A meown://invite link: the shell holds the code and pokes the page.
+const own = await page('owner');
+await signup(own, 'own' + sfx);
+await own.click('text=+ New workspace');
+await own.fill('.modal input', 'Desk ' + sfx);
+await own.click('.modal button.primary');
+await own.waitForSelector('.conversation header .name:text("# general")');
+const token = await own.evaluate(() => JSON.parse(localStorage.getItem('meown.session')).token);
+const hdr = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+const { workspaces } = await (await fetch(`${URL}/api/v1/workspaces`, { headers: hdr })).json();
+const ws = workspaces.find(w => w.name === 'Desk ' + sfx);
+const inv = await (await fetch(`${URL}/api/v1/workspaces/${ws.id}/invites`, { method: 'POST', headers: hdr, body: '{"role":"member"}' })).json();
+await d.evaluate(code => { window.__invite = code; }, inv.code);
+await Promise.all([d.waitForNavigation(), d.evaluate(() => window.__meownInvite())]);
+await d.waitForSelector(`.modal:has-text("Desk ${sfx}")`);
+await d.click('.modal button:text("Join workspace")');
+await d.waitForSelector(`.sidebar :text("Desk ${sfx}")`);
+if (new globalThis.URL(d.url()).pathname !== '/') throw new Error('URL not cleaned up: ' + d.url());
+step('meown://invite: the app reloads at /invite/<code> and offers to join');
+
+await d.keyboard.press('Control+q');
+if (!(await calls('quit')).length) throw new Error('Ctrl+Q did not quit');
+step('Ctrl+Q asks the shell to quit');
+await finish();
