@@ -119,8 +119,19 @@ func TestS3Live(t *testing.T) {
 
 func testStore(t *testing.T, s Store) {
 	t.Helper()
+	id := fmt.Sprintf("key%d", time.Now().UnixNano())
+	testKey(t, s, id) // the form used before keys were paths
+	testKey(t, s, "attachments/date=2026-12-24/conversation_id=7/"+id+".txt")
+	for _, bad := range []string{"../../etc/passwd", "attachments/../../secret", "/etc/passwd", "a//bcdefgh", "avatars/.hidden"} {
+		if err := s.Put(context.Background(), bad, strings.NewReader("x")); err == nil {
+			t.Fatalf("key %q was accepted", bad)
+		}
+	}
+}
+
+func testKey(t *testing.T, s Store, key string) {
+	t.Helper()
 	ctx := context.Background()
-	key := fmt.Sprintf("key%d", time.Now().UnixNano())
 	data := bytes.Repeat([]byte("0123456789"), 1000)
 	if err := s.Put(ctx, key, bytes.NewReader(data)); err != nil {
 		t.Fatalf("put: %v", err)

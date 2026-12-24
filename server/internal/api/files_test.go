@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -102,6 +103,16 @@ func TestAttachments(t *testing.T) {
 	alice.raw("POST", files+"?name=cat.png", []byte("<html><script>alert(1)</script>"), &fake)
 	if fake.ContentType == "image/png" || fake.Width != nil {
 		t.Fatalf("content type must be sniffed, not taken from the name: %+v", fake)
+	}
+
+	// Stored by date and conversation (docs/STORAGE.md).
+	rec, err := st.File(context.Background(), photo.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := `/date=\d{4}-\d\d-\d\d/conversation_id=` + itoa(dm.ID) + `/[\w-]{24}\.`
+	if !regexp.MustCompile(`^attachments`+dir+`png$`).MatchString(rec.BlobKey) || !regexp.MustCompile(`^thumbnails`+dir+`(png|jpg)$`).MatchString(*rec.ThumbKey) {
+		t.Fatalf("storage keys: %s, %s", rec.BlobKey, *rec.ThumbKey)
 	}
 
 	// Permissions: outsiders can't upload; nobody can attach someone else's upload.

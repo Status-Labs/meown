@@ -188,6 +188,9 @@ S3 storage and secrets, see the options in [nix/module.nix](nix/module.nix).
 
 On other systems, run `meown-server` with the settings above behind a reverse proxy with HTTPS.
 
+Files are stored by date and conversation. [docs/STORAGE.md](docs/STORAGE.md) describes the layout
+and how to query it with DuckDB.
+
 ## Tests
 ```sh
 make check  # everything before a merge: Go tests, web build + size budget, browser tests

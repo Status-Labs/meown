@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -33,8 +34,26 @@ const (
 	urlLifetime = 7 * 24 * time.Hour
 )
 
+// Where files are stored; docs/STORAGE.md describes the layout and how to query it. The folders
+// hold only what never changes.
+func uploadKey(kind string, conversationID int64, ext string) string {
+	return fmt.Sprintf("%s/date=%s/conversation_id=%d/%s%s",
+		kind, time.Now().UTC().Format(time.DateOnly), conversationID, newBlobID(), ext)
+}
 
-func newBlobKey() string {
+func avatarKey(id string) string { return "avatars/" + id + ".jpg" }
+
+var extRE = regexp.MustCompile(`^\.[a-z0-9]{1,10}$`)
+
+// fileExt is the name's extension if it's a plain one, else empty.
+func fileExt(name string) string {
+	if ext := strings.ToLower(path.Ext(name)); extRE.MatchString(ext) {
+		return ext
+	}
+	return ""
+}
+
+func newBlobID() string {
 	b := make([]byte, 18)
 	_, _ = rand.Read(b)
 	return base64.RawURLEncoding.EncodeToString(b)
@@ -126,17 +145,21 @@ func (a *API) upload(w http.ResponseWriter, r *http.Request) {
 	info := media.Inspect(data, name)
 	f := store.File{
 		Attachment:     store.Attachment{Name: name, ContentType: info.ContentType, Size: int64(len(data))},
-		BlobKey:        newBlobKey(),
+		BlobKey:        uploadKey("attachments", id, fileExt(name)),
 		UploaderID:     currentUser(r).ID,
 		ConversationID: id,
 	}
 	if info.Image {
 		f.Width, f.Height = &info.Width, &info.Height
-		thumb, _, err := media.Thumbnail(data, info)
+		thumb, thumbType, err := media.Thumbnail(data, info)
 		if err != nil {
 			a.log.Warn("thumbnail failed", "name", name, "err", err)
 		} else if thumb != nil {
-			k := newBlobKey()
+			ext := ".jpg"
+			if thumbType == "image/png" {
+				ext = ".png"
+			}
+			k := uploadKey("thumbnails", id, ext)
 			if err := a.blobs.Put(r.Context(), k, bytes.NewReader(thumb)); err != nil {
 				a.internal(w, r, err)
 				return
@@ -260,8 +283,8 @@ func (a *API) setAvatar(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_image", "use a PNG, JPEG, GIF or WebP image")
 		return
 	}
-	key := newBlobKey()
-	if err := a.blobs.Put(r.Context(), key, bytes.NewReader(img)); err != nil {
+	key := newBlobID() // clients see only the id, not the path
+	if err := a.blobs.Put(r.Context(), avatarKey(key), bytes.NewReader(img)); err != nil {
 		a.internal(w, r, err)
 		return
 	}
@@ -278,7 +301,8 @@ func (a *API) replaceAvatar(w http.ResponseWriter, r *http.Request, key *string)
 		return
 	}
 	if old != nil {
-		_ = a.blobs.Delete(r.Context(), *old)
+		_ = a.blobs.Delete(r.Context(), avatarKey(*old))
+		_ = a.blobs.Delete(r.Context(), *old) // where avatars were before they had a folder
 	}
 	u.Avatar = key
 	a.publishUser(r.Context(), u)
@@ -295,7 +319,10 @@ func (a *API) avatar(w http.ResponseWriter, r *http.Request) {
 	}
 	var rd io.ReadSeekCloser
 	if ok {
-		rd, err = a.blobs.Open(r.Context(), key)
+		rd, err = a.blobs.Open(r.Context(), avatarKey(key))
+		if errors.Is(err, blob.ErrNotFound) { // where avatars were before they had a folder
+			rd, err = a.blobs.Open(r.Context(), key)
+		}
 	}
 	if !ok || err != nil {
 		writeError(w, http.StatusNotFound, "not_found", "no such avatar")

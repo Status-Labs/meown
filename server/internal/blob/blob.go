@@ -1,5 +1,5 @@
-// Package blob stores file contents. Disk is used locally; an S3-compatible
-// backend (Tigris) can implement the same interface for deployment.
+// Package blob stores file contents, on disk or in an S3-compatible bucket (Tigris).
+// Keys are paths such as "avatars/abc.jpg"; docs/STORAGE.md describes the layout.
 package blob
 
 import (
@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 )
 
 var ErrNotFound = errors.New("blob not found")
@@ -21,7 +22,7 @@ type Store interface {
 	Delete(ctx context.Context, key string) error
 }
 
-// Disk keeps blobs under a directory, fanned out by the first characters of the key.
+// Disk keeps blobs under a directory, at the path the key gives.
 type Disk struct{ root string }
 
 func NewDisk(root string) (*Disk, error) {
@@ -31,13 +32,19 @@ func NewDisk(root string) (*Disk, error) {
 	return &Disk{root: root}, nil
 }
 
-var keyRE = regexp.MustCompile(`^[A-Za-z0-9_-]{8,64}$`)
+// No segment starts with a dot, so a key can't leave the root or clash with temp files.
+var keyRE = regexp.MustCompile(`^[A-Za-z0-9_-][A-Za-z0-9_=.-]*(/[A-Za-z0-9_-][A-Za-z0-9_=.-]*)*$`)
+
+func validKey(key string) bool { return len(key) >= 8 && len(key) <= 200 && keyRE.MatchString(key) }
 
 func (d *Disk) path(key string) (string, error) {
-	if !keyRE.MatchString(key) {
+	if !validKey(key) {
 		return "", errors.New("invalid blob key")
 	}
-	return filepath.Join(d.root, key[:2], key), nil
+	if !strings.Contains(key, "/") { // from before keys were paths
+		return filepath.Join(d.root, key[:2], key), nil
+	}
+	return filepath.Join(d.root, filepath.FromSlash(key)), nil
 }
 
 func (d *Disk) Put(ctx context.Context, key string, r io.Reader) error {

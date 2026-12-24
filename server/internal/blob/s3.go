@@ -9,8 +9,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"net/url"
+	"path"
 	"strings"
 	"time"
 )
@@ -63,11 +65,12 @@ func (s *S3) url(key string) string {
 	if s.cfg.PathStyle {
 		p = "/" + s.cfg.Bucket + p
 	}
-	return s.base.String() + p
+	// Signature V4 signs "=" percent-encoded, so it has to be sent that way.
+	return s.base.String() + strings.ReplaceAll(p, "=", "%3D")
 }
 
 func (s *S3) do(ctx context.Context, method, key string, body []byte, hdr map[string]string) (*http.Response, error) {
-	if !keyRE.MatchString(key) {
+	if !validKey(key) {
 		return nil, errInvalidKey
 	}
 	req, err := http.NewRequestWithContext(ctx, method, s.url(key), bytes.NewReader(body))
@@ -89,7 +92,11 @@ func (s *S3) Put(ctx context.Context, key string, r io.Reader) error {
 	if err != nil {
 		return err
 	}
-	resp, err := s.do(ctx, http.MethodPut, key, data, nil)
+	var hdr map[string]string
+	if ct := mime.TypeByExtension(path.Ext(key)); ct != "" {
+		hdr = map[string]string{"Content-Type": ct}
+	}
+	resp, err := s.do(ctx, http.MethodPut, key, data, hdr)
 	if err != nil {
 		return err
 	}
@@ -236,11 +243,11 @@ func (s *S3) sign(req *http.Request, body []byte) {
 		canonHeaders.WriteString(n + ":" + strings.TrimSpace(values[n]) + "\n")
 	}
 	signed := strings.Join(names, ";")
-	path := req.URL.EscapedPath()
-	if path == "" {
-		path = "/"
+	uri := req.URL.EscapedPath()
+	if uri == "" {
+		uri = "/"
 	}
-	canon := strings.Join([]string{req.Method, path, canonicalQuery(req.URL.Query()), canonHeaders.String(), signed, payload}, "\n")
+	canon := strings.Join([]string{req.Method, uri, canonicalQuery(req.URL.Query()), canonHeaders.String(), signed, payload}, "\n")
 	scope := day + "/" + s.cfg.Region + "/s3/aws4_request"
 	cs := sha256.Sum256([]byte(canon))
 	toSign := "AWS4-HMAC-SHA256\n" + amzDate + "\n" + scope + "\n" + hex.EncodeToString(cs[:])
@@ -266,4 +273,3 @@ func hmacSHA256(key []byte, data string) []byte {
 	m.Write([]byte(data))
 	return m.Sum(nil)
 }
-
