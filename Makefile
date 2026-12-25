@@ -3,7 +3,7 @@ export PATH := $(PATH):/usr/local/go/bin:$(HOME)/.cargo/bin
 CONTAINER := $(shell command -v podman || command -v docker)
 DB_URL ?= postgres://meown:meown@localhost:55440/meown?sslmode=disable
 
-.PHONY: db db-stop server web web-watch dev test e2e check size cli bot desktop-dev desktop nix-check
+.PHONY: db db-stop server web web-watch dev test e2e check size cli bot desktop-dev desktop nix-check agent-images agent-runner agent-test
 
 db: ## Start Postgres on localhost:55440
 	$(CONTAINER) start meown-db 2>/dev/null || $(CONTAINER) run -d --name meown-db \
@@ -49,6 +49,15 @@ desktop-dev: web ## Run the desktop app (connects to http://127.0.0.1:8080 by de
 
 desktop: web ## Build desktop installers (.deb, .AppImage) into desktop/target/release/bundle
 	cd desktop && cargo tauri build
+
+agent-images: ## Build the AI agents' container images
+	for a in opencode claude codex; do podman build --target $$a -t localhost/meown-agent-$$a -f agents/images/Containerfile agents || exit 1; done
+
+agent-runner: ## Build the AI agent runner into bin/meown-runner
+	cd agents && go build -o ../bin/meown-runner ./cmd/meown-runner
+
+agent-test: ## Run the real agents in gVisor containers against a fake model; needs podman and agent-images
+	runtime=$$(scripts/agent-gvisor.sh) && cd agents && MEOWN_AGENT_TEST=1 MEOWN_AGENT_RUNTIME=$$runtime go test -count=1 -parallel 3 -timeout 5m ./internal/runner
 
 nix-check: ## Nix builds and a VM test of a whole Meown server (needs KVM)
 	nix flake check

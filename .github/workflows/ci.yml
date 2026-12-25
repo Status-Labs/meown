@@ -20,10 +20,12 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: 1.27.5
-          cache-dependency-path: server/go.sum
+          cache-dependency-path: |
+            server/go.sum
+            agents/go.sum
       - run: make db
       - run: timeout 60 sh -c 'until pg_isready -q -h localhost -p 55440; do sleep 1; done'
-      - run: scripts/check.sh server
+      - run: scripts/check.sh server agents
 
   desktop:
     runs-on: ubuntu-24.04

@@ -11,6 +11,7 @@ Meown is young: expect rough edges and breaking changes. See the [plan](docs/PLA
 - `web/`: Rust + Leptos web client (WASM), built with Trunk
 - `desktop/`: Tauri 2 shell around the same web UI (native notifications, remembers window size)
 - `bots/`: demo bots in plain Python, started with `make bot`
+- `agents/`: runs AI agents in containers (prototype; see `agents/README.md`)
 - `nix/`, `flake.nix`: Nix packages, a NixOS module for the server and web client, and its VM test
 
 ## Run locally

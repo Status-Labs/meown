@@ -2,7 +2,7 @@
 # Everything that must pass before a merge: Go vet and tests, the desktop shell's tests, the
 # web build and its size budget, and the browser tests against a throwaway server and database.
 #
-#   scripts/check.sh [server] [desktop] [web]     default: all three
+#   scripts/check.sh [server] [agents] [desktop] [web]     default: all four
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export PATH="$PATH:/usr/local/go/bin:$HOME/.cargo/bin"
@@ -16,6 +16,11 @@ trap cleanup EXIT
 check_server() {
   echo "== go vet + tests"
   (cd server && go vet ./... && MEOWN_TEST_DATABASE_URL="$db_url" go test ./...)
+}
+
+check_agents() {
+  echo "== agent runner: go vet + tests" # `make agent-test` also runs the agents themselves
+  (cd agents && go vet ./... && go test ./...)
 }
 
 check_desktop() {
@@ -41,11 +46,11 @@ check_web() {
 }
 
 parts=("$@")
-[[ $# -gt 0 ]] || parts=(server desktop web)
+[[ $# -gt 0 ]] || parts=(server agents desktop web)
 for part in "${parts[@]}"; do
   case $part in
-    server|desktop|web) "check_$part" ;;
-    *) echo "usage: scripts/check.sh [server] [desktop] [web]" >&2; exit 2 ;;
+    server|agents|desktop|web) "check_$part" ;;
+    *) echo "usage: scripts/check.sh [server] [agents] [desktop] [web]" >&2; exit 2 ;;
   esac
 done
 echo "== passed: ${parts[*]}"
