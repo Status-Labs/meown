@@ -24,6 +24,7 @@ let
   containersConf = pkgs.writeText "containers.conf" ''
     [engine]
     cgroup_manager = "cgroupfs"
+    events_logger = "none"
     runtime_supports_nocgroup = ["crun", "runsc"]
     [engine.runtimes]
     runsc = ["${runsc}/bin/runsc"]

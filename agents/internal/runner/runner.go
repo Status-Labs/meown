@@ -185,6 +185,7 @@ func (t *Task) podmanArgs(work, home string, env map[string]string, command []st
 		args = append(args, "--cgroup-manager=cgroupfs")
 	}
 	args = append(args, "run", "--rm", "-i", "--name", t.name, "--label", "meown-task="+t.cfg.Label, "--pull=never",
+		"--log-driver=none", // or podman copies the whole conversation to the system's log
 		"--network=none", "--read-only", "--tmpfs", "/tmp:rw,size=512m,mode=1777",
 		"--cap-drop=all", "--security-opt=no-new-privileges",
 		"--userns=keep-id:uid=1000,gid=1000", "--user", "1000:1000",

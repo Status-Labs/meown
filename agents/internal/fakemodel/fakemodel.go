@@ -3,6 +3,7 @@
 // thing the user wrote:
 //
 //	RUN: <command>   calls the agent's shell tool, then answers "RESULT: <output>"
+//	STEPS: <n>       runs n shell commands of 50 seconds, one at a time, then answers "DONE: <n> steps"
 //	SLOW: <n>        writes a word a second for n seconds
 //	anything else    answers "ECHO: <text>"
 package fakemodel
@@ -24,7 +25,8 @@ type Server struct {
 
 	mu      sync.Mutex
 	Refused []string
-	Seen    []string // request bodies
+	Seen    []string // request bodies, unless Forget is set
+	Forget  bool
 }
 
 type tool struct {
@@ -39,7 +41,7 @@ type reply struct {
 	args string
 }
 
-var directive = regexp.MustCompile(`(RUN|SLOW|SAY): ([^\n<"]+)`)
+var directive = regexp.MustCompile(`(RUN|STEPS|SLOW|SAY): ([^\n<"]+)`)
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(r.Body)
@@ -48,7 +50,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		s.Refused = append(s.Refused, r.URL.Path)
 	}
-	s.Seen = append(s.Seen, string(body))
+	if !s.Forget {
+		s.Seen = append(s.Seen, string(body))
+	}
 	s.mu.Unlock()
 	if !ok {
 		http.Error(w, `{"error":{"message":"bad key","type":"authentication_error"}}`, http.StatusUnauthorized)
@@ -82,10 +86,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func plan(history, tools any) reply {
 	items, _ := history.([]any)
 	var kind, arg, result string
+	steps := 0
 	for _, it := range items {
 		m, _ := it.(map[string]any)
 		if res, ok := toolResult(m); ok {
 			result = res
+			steps++
 			continue
 		}
 		if m["role"] != "user" {
@@ -94,6 +100,7 @@ func plan(history, tools any) reply {
 		if d := directive.FindAllStringSubmatch(text(m["content"]), -1); d != nil {
 			last := d[len(d)-1]
 			kind, arg, result = last[1], strings.TrimSpace(last[2]), ""
+			steps = 0
 		}
 	}
 	switch kind {
@@ -105,6 +112,11 @@ func plan(history, tools any) reply {
 			return reply{tool: t, args: shellArgs(t, arg)}
 		}
 		return reply{text: "no shell tool"}
+	case "STEPS":
+		if t := shell(tools); t != nil && strconv.Itoa(steps) != arg {
+			return reply{tool: t, args: shellArgs(t, fmt.Sprintf("sleep 50; echo step-%d | tee -a steps.txt", steps+1))}
+		}
+		return reply{text: fmt.Sprintf("DONE: %d steps", steps)}
 	case "SLOW":
 		n, _ := strconv.Atoi(arg)
 		return reply{slow: n, text: "slow done"}
