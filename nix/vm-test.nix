@@ -30,5 +30,13 @@ pkgs.testers.runNixOSTest {
     # The service runs sandboxed as its own user.
     machine.succeed("systemctl show meown -p User | grep -qx User=meown")
     machine.succeed("systemctl show meown -p ProtectSystem | grep -qx ProtectSystem=strict")
+
+    # A request made while the server is down is held until it's back.
+    machine.succeed("systemctl stop meown.service")
+    machine.succeed("systemd-run --unit=visitor -p RemainAfterExit=yes ${pkgs.curl}/bin/curl -skf -m 30 https://localhost/readyz -o /tmp/held")
+    machine.sleep(3)
+    machine.succeed("test ! -s /tmp/held && systemctl is-active visitor.service")
+    machine.succeed("systemctl start meown.service")
+    machine.wait_until_succeeds("grep -q ok /tmp/held", timeout=30)
   '';
 }
