@@ -88,6 +88,7 @@ in
       };
       serviceConfig = {
         Type = "exec";
+        SyslogIdentifier = "meown-runner";
         ExecStart = start;
         User = "meown-runner";
         Group = "meown-runner";

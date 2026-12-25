@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 
 const base = process.env.MEOWN_URL + "/api/v1";
+const sfx = Date.now().toString(36); // so it can run again on the same server
 let token;
 async function call(method, path, body) {
   const res = await fetch(base + path, { method, headers: { "Content-Type": "application/json", ...(token && { Authorization: "Bearer " + token }) },
@@ -11,10 +12,11 @@ async function call(method, path, body) {
   assert(res.ok, `${method} ${path}: ${res.status} ${text}`);
   return text && JSON.parse(text);
 }
-({ token } = await call("POST", "/auth/signup", { username: "owner", password: "password1" }));
+({ token } = await call("POST", "/auth/signup", { username: "owner_" + sfx, password: "password1" }));
 const ws = await call("POST", "/workspaces", { name: "Acme" });
 
-async function agent(username, kind, provider, extra) {
+async function agent(name, kind, provider, extra) {
+  const username = `${name}_${sfx}`;
   const a = await call("POST", `/workspaces/${ws.id}/agents`, { username, agent: kind, provider, model: "test-model", api_key: "fake-key-0123456789", ...extra });
   const dm = await call("POST", "/dms", { username });
   let seen = 0;
