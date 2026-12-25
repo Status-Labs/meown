@@ -37,6 +37,7 @@ type Config struct {
 	Image   string // overrides the agent's image
 	Memory  string // default "2g"
 	CPUs    string // default "1"
+	Cgroups bool   // enforce the limits with a cgroup per task, for rootless gVisor; see cgroup
 	Label   string // marks the container, for RemoveLeftovers
 
 	BaseURL string // overrides the provider's address, for tests
@@ -65,6 +66,7 @@ type Task struct {
 	preface string // instructions to send with the first prompt, if the agent has no other way
 	exited  chan struct{}
 	close   sync.Once
+	cgroup  *cgroup // nil if podman sets the limits
 
 	mu       sync.Mutex
 	stopping bool
@@ -136,6 +138,17 @@ func Start(ctx context.Context, cfg Config) (*Task, error) {
 	}
 	t.cmd = exec.Command(cfg.Podman, t.podmanArgs(work, home, env, agent.Command)...)
 	t.cmd.Stderr = t.stderr
+	if cfg.Cgroups {
+		if t.cgroup, err = newCgroup(t.name, cfg.Memory, cfg.CPUs); err != nil {
+			return nil, err
+		}
+		attr, dir, err := t.cgroup.attach()
+		if err != nil {
+			return nil, err
+		}
+		defer dir.Close()
+		t.cmd.SysProcAttr = attr
+	}
 	in, err := t.cmd.StdinPipe()
 	if err != nil {
 		return nil, err
@@ -168,12 +181,19 @@ func (t *Task) podmanArgs(work, home string, env map[string]string, command []st
 	if t.cfg.Runtime != "" {
 		args = append(args, "--runtime", t.cfg.Runtime)
 	}
+	if t.cfg.Cgroups {
+		args = append(args, "--cgroup-manager=cgroupfs")
+	}
 	args = append(args, "run", "--rm", "-i", "--name", t.name, "--label", "meown-task="+t.cfg.Label, "--pull=never",
 		"--network=none", "--read-only", "--tmpfs", "/tmp:rw,size=512m,mode=1777",
 		"--cap-drop=all", "--security-opt=no-new-privileges",
 		"--userns=keep-id:uid=1000,gid=1000", "--user", "1000:1000",
-		"--memory", t.cfg.Memory, "--memory-swap", t.cfg.Memory, "--cpus", t.cfg.CPUs, "--pids-limit", "512",
 		"-v", work+":/workspace", "-v", home+":/home/agent", "-v", t.sockDir+":/run/meown:ro", "-w", "/workspace")
+	if t.cfg.Cgroups {
+		args = append(args, "--cgroups=disabled") // so everything stays in the task's own
+	} else {
+		args = append(args, "--memory", t.cfg.Memory, "--memory-swap", t.cfg.Memory, "--cpus", t.cfg.CPUs, "--pids-limit", "512")
+	}
 	for k, v := range env {
 		args = append(args, "-e", k+"="+v)
 	}
@@ -288,6 +308,11 @@ func (t *Task) Close() {
 				t.cmd.Process.Kill()
 			}
 		}
+		if t.cgroup != nil {
+			if err := t.cgroup.remove(); err != nil {
+				t.cfg.Log.Warn("can't remove the task's cgroup", "task", t.name, "err", err)
+			}
+		}
 		if t.server != nil {
 			t.server.Close()
 		}
@@ -317,6 +342,9 @@ func (t *Task) explain(err error) error {
 	select {
 	case <-t.exited:
 	case <-time.After(200 * time.Millisecond):
+	}
+	if t.cgroup != nil && t.cgroup.outOfMemory() {
+		return fmt.Errorf("the task needed more than its %s of memory", t.cfg.Memory)
 	}
 	if s := strings.TrimSpace(t.stderr.String()); s != "" {
 		return fmt.Errorf("%w\nagent output:\n%s", err, s)

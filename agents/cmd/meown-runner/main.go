@@ -46,6 +46,7 @@ func serveTasks(args []string) error {
 	fs.StringVar(&o.Agent.Runtime, "runtime", os.Getenv("MEOWN_AGENT_RUNTIME"), "container runtime, such as a path to gVisor's runsc")
 	fs.StringVar(&o.Agent.Memory, "memory", "1500m", "memory limit for each task")
 	fs.StringVar(&o.Agent.CPUs, "cpus", "1", "CPU limit for each task")
+	fs.BoolVar(&o.Agent.Cgroups, "cgroups", false, "enforce the limits for rootless gVisor; needs a systemd service with Delegate=yes")
 	fs.StringVar(&o.Agent.BaseURL, "base-url", "", "use this address for every provider (testing)")
 	fs.Parse(args)
 	if o.Max < 1 {
@@ -74,6 +75,7 @@ func run(args []string) error {
 	fs.StringVar(&cfg.Runtime, "runtime", os.Getenv("MEOWN_AGENT_RUNTIME"), "container runtime, such as a path to gVisor's runsc")
 	fs.StringVar(&cfg.Memory, "memory", "2g", "memory limit")
 	fs.StringVar(&cfg.CPUs, "cpus", "1", "CPU limit")
+	fs.BoolVar(&cfg.Cgroups, "cgroups", false, "enforce the limits for rootless gVisor; needs a systemd service with Delegate=yes")
 	fs.StringVar(&cfg.BaseURL, "base-url", "", "use this address for the provider (testing)")
 	limit := fs.Duration("time", time.Hour, "longest the task may run")
 	verbose := fs.Bool("v", false, "log what the gateway refuses")

@@ -19,9 +19,18 @@ if [[ ! -x $dir/$version/runsc ]]; then
   chmod -R a+rX "$dir/$version"
 fi
 # --network=none: loopback only. --host-uds=open: lets the container use the gateway's socket.
-# --ignore-cgroups: rootless gVisor can't set limits, so memory and CPU limits don't apply here.
+# --ignore-cgroups: rootless gVisor can't set limits; `meown-runner -cgroups` does it instead, and
+# then podman passes "--cgroup-manager disabled", which gVisor doesn't know, so it's dropped.
+# nix/runner-module.nix has the same wrapper.
 cat >"$dir/runsc-rootless" <<EOF
 #!/bin/sh
+skip=
+for a do
+  shift
+  if [ "\$skip" ]; then skip=; continue; fi
+  if [ "\$a" = --cgroup-manager ]; then skip=1; continue; fi
+  set -- "\$@" "\$a"
+done
 exec "$dir/$version/runsc" --ignore-cgroups --network=none --host-uds=open "\$@"
 EOF
 chmod +x "$dir/runsc-rootless"
