@@ -40,6 +40,20 @@ MEOWN_URL=http://127.0.0.1:8080 bin/meown-runner serve
 `-max` is how many tasks run at once (2). Run one `serve` per machine. Whoever has the runner token
 can collect tasks and their API keys, so guard it like the database password.
 
+### On NixOS
+```nix
+{
+  imports = [ inputs.meown.nixosModules.runner ];
+  services.meown-runner = {
+    enable = true;
+    url = "https://chat.example.com";
+    environmentFile = "/run/secrets/runner_env"; # MEOWN_RUNNER_TOKEN=...
+  };
+}
+```
+This builds the agents' containers on the server, which takes a few minutes the first time and when
+they change. `nix/runner-module.nix` has the other options.
+
 ## One task from the command line
 
 ```sh
@@ -71,8 +85,10 @@ meown-runner -- stdin/stdout (ACP) --> container: agent-bridge > the agent
   `HTTPS_PROXY`, and anything that isn't HTTP (such as git over SSH), don't work.
 - **An agent can send whatever it can read to any public website.** Only give a task files you'd
   accept leaving the server.
-- **[gVisor](https://gvisor.dev)** keeps the agent's commands away from the server's kernel. Run
-  without root, it can't enforce the memory and CPU limits; on a server they need to be on.
+- **[gVisor](https://gvisor.dev)** keeps the agent's commands away from the server's kernel. It runs
+  without root, so it can't set memory and CPU limits itself; with `-cgroups`, the runner does. That
+  needs a systemd service with `Delegate=yes`, which the NixOS module sets up.
+- **A task that uses too much memory ends**, without touching the others.
 - **Agents never ask permission** for their actions. The container is the boundary.
 
 ## Paying for models
