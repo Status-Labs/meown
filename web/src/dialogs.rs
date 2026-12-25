@@ -4,6 +4,7 @@ use leptos::ev;
 use leptos::html;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use wasm_bindgen::prelude::wasm_bindgen;
 
 use crate::api::{self, ApiError, Member};
 use crate::state::AppState;
@@ -71,8 +72,8 @@ fn Modal(#[prop(into)] title: String, children: Children) -> impl IntoView {
         <div class="overlay" on:click=move |_| close(state)>
             <div class="modal" role="dialog" on:click=|e| e.stop_propagation()>
                 <header>
-                    <h2>{title}</h2>
-                    <button class="icon" title="Close" on:click=move |_| close(state)>"✕"</button>
+                    <h2>{crate::with_lock(title)}</h2>
+                    <button class="icon i-close" title="Close" on:click=move |_| close(state)></button>
                 </header>
                 {children()}
             </div>
@@ -342,7 +343,7 @@ fn InviteDialog(ws: i64) -> impl IntoView {
                                                 picked.update(|p| { p.retain(|x| *x != id); if on { p.push(id) } });
                                                 reset();
                                             } />
-                                        <span>{crate::channel_label(&c)}</span>
+                                        <span>{crate::with_lock(crate::channel_label(&c))}</span>
                                     </label>
                                 }
                             }
@@ -582,7 +583,34 @@ fn Profile() -> impl IntoView {
                     {move || if saved.get() { "Saved" } else { "Save" }}
                 </button>
             </form>
+            <ThemePicker/>
         </Modal>
+    }
+}
+
+#[wasm_bindgen]
+extern "C" {
+    /// In index.html, which also applies the saved choice before the first paint.
+    #[wasm_bindgen(js_name = setTheme)]
+    fn set_theme(theme: &str);
+}
+
+/// Dark or Light, saved in this browser as soon as it's picked.
+#[component]
+fn ThemePicker() -> impl IntoView {
+    let light = RwSignal::new(document().document_element().is_some_and(|e| e.has_attribute("data-theme")));
+    let option = move |value: &'static str, label: &'static str| {
+        let on = move || light.get() == (value == "light");
+        view! {
+            <button type="button" class:on=on aria-pressed=move || on().to_string()
+                on:click=move |_| { set_theme(value); light.set(value == "light"); }>{label}</button>
+        }
+    };
+    view! {
+        <div class="stack-tight theme" role="group" aria-label="Theme">
+            <span class="muted small">"Theme"</span>
+            <div class="segmented">{option("dark", "Dark")}{option("light", "Light")}</div>
+        </div>
     }
 }
 
@@ -631,7 +659,7 @@ fn Search(initial: String) -> impl IntoView {
                                     <li on:click=move |_| { close(state); state.jump_to(conv, id); }>
                                         <div class="result-meta">
                                             <span class="name">{crate::author_name(state, m.author_id)}</span>
-                                            <span class="muted small">{label(conv)}" · "{crate::time_hm(&m.created_at)}</span>
+                                            <span class="muted small">{crate::with_lock(label(conv))}" · "{crate::time_hm(&m.created_at)}</span>
                                         </div>
                                         <div class="quote-text">{m.summary()}</div>
                                     </li>

@@ -3,11 +3,31 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <meta name="color-scheme" content="light dark" />
+  <meta name="color-scheme" content="dark light" />
+  <meta name="theme-color" />
   <title>Meown</title>
+  <link rel="preload" href="/fonts/geist-5.3.1.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="preload" href="/fonts/geist-mono-5.3.1.woff2" as="font" type="font/woff2" crossorigin />
+  <link data-trunk rel="copy-dir" href="fonts" />
   <link data-trunk rel="rust" data-wasm-opt="z" data-wasm-opt-params="--enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-reference-types --enable-multivalue --enable-mutable-globals" />
   <link data-trunk rel="css" href="style.css" />
   <link data-trunk rel="icon" href="favicon.png" />
+  <script>
+    // Dark unless the visitor picked Light. After the stylesheet, so it can read the theme's
+    // colors, but still before the first paint. The app calls setTheme (Profile > Theme).
+    function showTheme(theme) {
+      const root = document.documentElement;
+      if (theme === 'light') root.dataset.theme = 'light'; else delete root.dataset.theme;
+      document.querySelector('meta[name=theme-color]').content =
+        getComputedStyle(root).getPropertyValue('--background').trim();
+    }
+    function setTheme(theme) {
+      showTheme(theme);
+      try { localStorage.setItem('theme', theme); } catch {}
+    }
+    try { showTheme(localStorage.getItem('theme')); } catch { showTheme(); }
+    addEventListener('storage', e => { if (e.key === 'theme') showTheme(e.newValue); });
+  </script>
 </head>
 <body></body>
 </html>
