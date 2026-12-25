@@ -23,6 +23,9 @@ make server   # API + web app on http://localhost:8080
 ```
 Use `make web-watch` in a second terminal to rebuild the UI as you edit.
 
+The UI is dark unless you pick Light under Profile. Its colors, fonts and corners are the tokens at
+the top of `web/style.css`, shared with the other Status Labs apps; use those, never raw values.
+
 Server settings (environment): `MEOWN_DATABASE_URL`, `MEOWN_ADDR` (`:8080`), `MEOWN_WEB_DIR`,
 `MEOWN_DATA_DIR` (`data`: uploaded files, and the secret that signs download links unless
 `MEOWN_SECRET` is set; keep both across restarts), `MEOWN_WEBHOOK_ALLOW_PRIVATE=1` (let bot

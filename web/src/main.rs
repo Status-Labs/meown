@@ -57,13 +57,12 @@ fn millis(iso: &str) -> f64 {
 
 #[component]
 pub fn Avatar(user: User, #[prop(optional)] small: bool) -> impl IntoView {
-    let hue = (user.id.wrapping_mul(47) % 360 + 360) % 360;
     if let Some(key) = &user.avatar {
         return view! { <img class="avatar" class:small=small src=api::avatar_url(key) alt=""/> }.into_any();
     }
     let initial = user.display_name.chars().next().unwrap_or('?').to_uppercase().to_string();
     view! {
-        <div class="avatar" class:small=small style=format!("--hue:{hue}")>{initial}</div>
+        <div class="avatar" class:small=small>{initial}</div>
     }
     .into_any()
 }
@@ -248,10 +247,16 @@ fn Sidebar(switcher: RwSignal<bool>) -> impl IntoView {
         <aside class="sidebar">
             <header>
                 <button class="me-button" title="Profile" on:click=move |_| dialog.set(Some(Dialog::Profile))>
-                    {move || me().map(|u| view! { <Avatar user=u.clone() small=true/> <span class="me">{u.display_name}</span> })}
+                    {move || me().map(|u| view! { <Avatar user=u small=true/> })}
+                    <span class="grow">
+                        <span class="me">{move || me().map(|u| u.display_name)}</span>
+                        <span class="status">
+                            <span class="dot" class:online=move || state.online.get()></span>
+                            {move || if state.online.get() { "Connected" } else { "Reconnecting…" }}
+                        </span>
+                    </span>
                 </button>
-                <span class="dot" class:online=move || state.online.get() title=move || if state.online.get() { "Connected" } else { "Reconnecting…" }></span>
-                <button class="icon" title="Sign out" on:click=move |_| state.sign_out()>"⎋"</button>
+                <button class="icon i-signout" title="Sign out" on:click=move |_| state.sign_out()></button>
             </header>
             <button class="new" on:click=move |_| switcher.set(true)>
                 "New message" <kbd>"Ctrl K"</kbd>
@@ -290,11 +295,11 @@ fn WorkspaceSection(ws: api::Workspace) -> impl IntoView {
             {guest.then(|| view! { <span class="pill">"guest"</span> })}
             <span class="ws-actions">
                 {(!guest).then(|| view! {
-                    <button class="icon" title="New channel" on:click=move |_| dialog.set(Some(Dialog::NewChannel(id)))>"+"</button>
-                    <button class="icon" title="People" on:click=move |_| dialog.set(Some(Dialog::Members(id)))>"👥"</button>
+                    <button class="icon i-plus" title="New channel" on:click=move |_| dialog.set(Some(Dialog::NewChannel(id)))></button>
+                    <button class="icon i-people" title="People" on:click=move |_| dialog.set(Some(Dialog::Members(id)))></button>
                 })}
                 {owner.then(|| view! {
-                    <button class="icon" title="Invite people" on:click=move |_| dialog.set(Some(Dialog::Invite(id)))>"✉"</button>
+                    <button class="icon i-mail" title="Invite people" on:click=move |_| dialog.set(Some(Dialog::Invite(id)))></button>
                 })}
             </span>
         </div>
@@ -307,6 +312,16 @@ fn WorkspaceSection(ws: api::Workspace) -> impl IntoView {
 /// "#name" with a lock for private channels.
 pub fn channel_label(c: &Conversation) -> String {
     format!("{}{}", if c.private { "🔒 " } else { "# " }, c.name.clone().unwrap_or_default())
+}
+
+/// Text that may hold a channel label, with its lock drawn as an icon.
+pub fn with_lock(text: String) -> AnyView {
+    match text.split_once("🔒 ") {
+        Some((before, after)) => view! {
+            {before.to_string()}<span class="lock i-lock" role="img" aria-label="Private"></span>{after.to_string()}
+        }.into_any(),
+        None => text.into_any(),
+    }
 }
 
 #[component]
@@ -325,7 +340,7 @@ fn ChannelItem(conv: Conversation) -> impl IntoView {
     view! {
         <button class="conv channel" class:active=move || state.selected.get() == Some(id)
             class:unread=move || { unread() > 0 } on:click=move |_| state.select(id)>
-            <span class="name">{channel_label(&conv)}</span>
+            <span class="name">{with_lock(channel_label(&conv))}</span>
             {conv.has_guests.then(|| view! { <span class="pill" title="Guests can read this channel">"shared"</span> })}
             <Show when=move || { unread() > 0 }><span class="badge">{unread}</span></Show>
         </button>
@@ -558,14 +573,14 @@ fn ConversationView() -> impl IntoView {
             }>
             <div class="drop-hint">"Drop files to attach"</div>
             <header>
-                <button class="icon back" title="Back" on:click=move |_| state.selected.set(None)>"←"</button>
+                <button class="icon back i-back" title="Back" on:click=move |_| state.selected.set(None)></button>
                 {move || conv().map(|c| if c.is_channel() {
                     let n = c.members.len();
                     let guest = state.workspaces.with(|ws| ws.iter().any(|w| Some(w.id) == c.workspace_id && w.role == "guest"));
                     let id = c.id;
                     view! {
                         <div class="grow">
-                            <div class="name">{channel_label(&c)}</div>
+                            <div class="name">{with_lock(channel_label(&c))}</div>
                             <div class="muted small">
                                 {format!("{n} {}", if n == 1 { "member" } else { "members" })}
                                 {c.has_guests.then(|| view! { " · " <span class="shared">"Includes guests from outside your team"</span> })}
@@ -598,9 +613,9 @@ fn ConversationView() -> impl IntoView {
                 <Show when=move || !loading() && rows().is_empty()>
                     <div class="start">
                         {move || conv().map(|c| if c.is_channel() {
-                            format!("This is the start of {}.", channel_label(&c))
+                            with_lock(format!("This is the start of {}.", channel_label(&c)))
                         } else {
-                            format!("This is the start of your conversation with {}.", other_member(&c, state.me()).display_name)
+                            format!("This is the start of your conversation with {}.", other_member(&c, state.me()).display_name).into_any()
                         })}
                     </div>
                 </Show>
@@ -616,14 +631,14 @@ fn ConversationView() -> impl IntoView {
                         <div class="replying">
                             <span class="muted">"Replying to "</span><strong>{name}</strong>
                             <span class="quote-text">{r.body.clone()}</span>
-                            <button type="button" class="icon" title="Cancel reply" on:click=move |_| state.replying.update(|m| { m.remove(&conv_id()); })>"✕"</button>
+                            <button type="button" class="icon i-close" title="Cancel reply" on:click=move |_| state.replying.update(|m| { m.remove(&conv_id()); })></button>
                         </div>
                     }
                 })}
                 <UploadTray conv=Signal::derive(conv_id)/>
                 {move || state.command_error.get().filter(|(c, _)| *c == conv_id()).map(|(_, e)| view! {
                     <div class="cmd-error">{e}
-                        <button type="button" class="icon" title="Dismiss" on:click=move |_| state.command_error.set(None)>"✕"</button>
+                        <button type="button" class="icon i-close" title="Dismiss" on:click=move |_| state.command_error.set(None)></button>
                     </div>
                 })}
                 {move || {
@@ -645,8 +660,8 @@ fn ConversationView() -> impl IntoView {
                     })
                 }}
                 <div class="composer-row">
-                <button type="button" class="icon attach" title="Attach files"
-                    on:click=move |_| if let Some(f) = file_ref.get() { f.click() }>"📎"</button>
+                <button type="button" class="icon attach i-attach" title="Attach files"
+                    on:click=move |_| if let Some(f) = file_ref.get() { f.click() }></button>
                 <input type="file" multiple hidden node_ref=file_ref on:change=move |_| {
                     if let Some(f) = file_ref.get_untracked() {
                         add_list(f.files());
@@ -755,7 +770,7 @@ fn MessageRow(msg: UiMessage, head: bool) -> impl IntoView {
     view! {
         <div class="msg" class:head=head class:mine=mine class:pending=msg.status == Status::Pending
             class:failed=msg.status == Status::Failed class:flash=move || id.is_some() && state.highlight.get() == id
-            id=id.map(|i| format!("m{i}"))>
+            id=id.map(|i| format!("m{i}")) tabindex=id.map(|_| "0")>
             {head.then(|| move || author.get().map(|u| view! { <Avatar user=u/> }))}
             <div class="msg-body">
                 {head.then(|| view! {
@@ -821,18 +836,18 @@ fn MessageRow(msg: UiMessage, head: bool) -> impl IntoView {
                         <Show when=move || confirming.get() fallback=move || {
                             let snippet = snippet.clone();
                             view! {
-                                <button class="icon" title="React" on:click=move |_| picking.update(|p| *p = !*p)>"☺"</button>
-                                <button class="icon" title="Reply" on:click=move |_| {
+                                <button class="icon i-react" title="React" on:click=move |_| picking.update(|p| *p = !*p)></button>
+                                <button class="icon i-reply" title="Reply" on:click=move |_| {
                                     state.replying.update(|r| { r.insert(conv, api::ReplyRef { id: i, author_id, body: snippet.clone(), deleted: false }); });
                                     if let Some(t) = document().query_selector(".composer textarea").ok().flatten() {
                                         let _ = t.unchecked_into::<web_sys::HtmlElement>().focus();
                                     }
-                                }>"↩"</button>
+                                }></button>
                                 {mine.then(|| view! {
-                                    <button class="icon" title="Edit" on:click=move |_| state.editing.set(Some(i))>"✎"</button>
+                                    <button class="icon i-edit" title="Edit" on:click=move |_| state.editing.set(Some(i))></button>
                                 })}
                                 {(mine || owner).then(|| view! {
-                                    <button class="icon" title="Delete" on:click=move |_| confirming.set(true)>"🗑"</button>
+                                    <button class="icon i-delete" title="Delete" on:click=move |_| confirming.set(true)></button>
                                 })}
                             }
                         }>
@@ -907,7 +922,7 @@ fn Attachments(list: Vec<Attachment>) -> impl IntoView {
             }).collect_view()}
             {files.into_iter().map(|a| view! {
                 <a class="file" href=api::abs(&a.url) target="_blank" rel="noopener" download=a.name.clone()>
-                    <span class="file-icon">"📄"</span>
+                    <span class="file-icon i-file"></span>
                     <span class="file-text">
                         <span class="file-name">{a.name.clone()}</span>
                         <span class="muted small">{api::human_size(a.size)}</span>
@@ -934,7 +949,7 @@ fn UploadTray(conv: Signal<i64>) -> impl IntoView {
                             <div class="chip" class:failed=u.error.is_some() class:done=u.done.is_some()>
                                 {match u.preview.clone() {
                                     Some(p) => view! { <img src=p alt=""/> }.into_any(),
-                                    None => view! { <span class="file-icon">"📄"</span> }.into_any(),
+                                    None => view! { <span class="file-icon i-file"></span> }.into_any(),
                                 }}
                                 <span class="chip-text">
                                     <span class="file-name">{u.name.clone()}</span>
@@ -944,8 +959,8 @@ fn UploadTray(conv: Signal<i64>) -> impl IntoView {
                                         (None, None) => view! { <span class="bar"><span style=pct></span></span> }.into_any(),
                                     }}
                                 </span>
-                                <button type="button" class="icon" title="Remove"
-                                    on:click=move |_| state.remove_upload(conv.get_untracked(), id)>"✕"</button>
+                                <button type="button" class="icon i-close" title="Remove"
+                                    on:click=move |_| state.remove_upload(conv.get_untracked(), id)></button>
                             </div>
                         }
                     }
@@ -969,7 +984,7 @@ fn Lightbox() -> impl IntoView {
                         <span class="file-name">{a.name.clone()}</span>
                         <span class="muted">{api::human_size(a.size)}</span>
                         <a class="ghost" href=url target="_blank" rel="noopener" download=a.name.clone()>"Download"</a>
-                        <button class="icon" title="Close" on:click=move |_| state.lightbox.set(None)>"✕"</button>
+                        <button class="icon i-close" title="Close" on:click=move |_| state.lightbox.set(None)></button>
                     </div>
                 </div>
             }
@@ -1103,13 +1118,22 @@ fn Switcher(open: RwSignal<bool>) -> impl IntoView {
                             Pick::Person(u) => (Some(u.clone()), u.display_name.clone(), format!("@{} · new message", u.username)),
                             Pick::Search(q) => (None, format!("Search messages for “{q}”"), "Ctrl Shift F".into()),
                         };
-                        let search = matches!(p2, Pick::Search(_));
+                        // Channels show their # or lock in the avatar's place.
+                        let (glyph, mark, label) = if matches!(p2, Pick::Search(_)) {
+                            ("hash i-search", "", label)
+                        } else if avatar.is_some() {
+                            ("", "", label)
+                        } else if let Some(name) = label.strip_prefix("# ") {
+                            ("hash", "#", name.to_string())
+                        } else {
+                            ("hash i-lock", "", label.trim_start_matches("🔒 ").to_string())
+                        };
                         view! {
                             <li class:active=move || cursor.get() == i on:mouseenter=move |_| cursor.set(i)
                                 on:click=move |_| choose(p2.clone())>
                                 {match avatar {
                                     Some(u) => view! { <Avatar user=u small=true/> }.into_any(),
-                                    None => view! { <span class="hash">{if search { "⌕" } else { "#" }}</span> }.into_any(),
+                                    None => view! { <span class=glyph>{mark}</span> }.into_any(),
                                 }}
                                 <span class="name">{label}</span>
                                 <span class="muted">{sub}</span>
