@@ -156,7 +156,11 @@ in
     services.caddy = mkIf (cfg.domain != null) {
       enable = true;
       virtualHosts.${cfg.domain}.extraConfig = ''
-        reverse_proxy ${cfg.listenAddress}:${toString cfg.port}
+        reverse_proxy ${cfg.listenAddress}:${toString cfg.port} {
+          # Hold requests while the server restarts, instead of answering 502.
+          lb_try_duration 20s
+          lb_try_interval 250ms
+        }
       '';
     };
     networking.firewall.allowedTCPPorts = lib.optionals (cfg.domain != null) [ 80 443 ];
