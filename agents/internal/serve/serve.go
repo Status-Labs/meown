@@ -1,0 +1,376 @@
+// Package serve runs tasks for a Meown server: it asks for one, runs the agent, and reports back.
+package serve
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	acp "github.com/coder/acp-go-sdk"
+
+	"meown/agents/internal/runner"
+)
+
+type Options struct {
+	URL, Token string
+	Dir        string // where tasks keep their files
+	Max        int    // tasks at once
+	// Agent has the settings every task shares: runtime, limits, log.
+	Agent runner.Config
+
+	start  func(context.Context, runner.Config) (agent, error)
+	report time.Duration
+}
+
+// agent is a running runner.Task.
+type agent interface {
+	Prompt(ctx context.Context, text string) (string, error)
+	Stop(done <-chan struct{}, grace time.Duration)
+	Close()
+}
+
+var errShutdown = errors.New("the agent runner is shutting down; send a message to try again")
+
+// Run works until ctx ends, then stops the tasks that are running.
+func Run(ctx context.Context, o Options) error {
+	host, _ := os.Hostname()
+	m, err := newMeown(o.URL, o.Token, host+"-"+strings.ToLower(rand.Text()[:8]))
+	if err != nil {
+		return err
+	}
+	if o.start == nil {
+		o.start = func(ctx context.Context, c runner.Config) (agent, error) {
+			t, err := runner.Start(ctx, c)
+			if err != nil {
+				return nil, err // not a nil *Task in a non-nil interface
+			}
+			return t, nil
+		}
+	}
+	if o.report == 0 {
+		o.report = 2 * time.Second
+	}
+	log := o.Agent.Log
+	log.Info("waiting for tasks", "server", o.URL, "runner", m.runner, "max", o.Max)
+	slots := make(chan struct{}, o.Max)
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	wait := time.Second
+	for {
+		select {
+		case slots <- struct{}{}:
+		case <-ctx.Done():
+			return nil
+		}
+		t, ok, err := m.claim(ctx)
+		if ctx.Err() != nil {
+			return nil
+		}
+		if err != nil {
+			log.Warn("can't get tasks; will keep trying", "err", err)
+			select {
+			case <-time.After(wait):
+			case <-ctx.Done():
+				return nil
+			}
+			wait = min(2*wait, 30*time.Second)
+		} else {
+			wait = time.Second
+		}
+		if !ok {
+			<-slots
+			continue
+		}
+		wg.Go(func() {
+			defer func() { <-slots }()
+			log.Info("task started", "task", t.ID, "agent", t.Agent, "provider", t.Provider, "model", t.Model)
+			state, err := (&job{m: m, t: t, o: o, began: time.Now()}).run(ctx)
+			log.Info("task ended", "task", t.ID, "state", state, "err", err)
+		})
+	}
+}
+
+// job is one task being worked on.
+type job struct {
+	m     *meown
+	t     task
+	o     Options
+	began time.Time
+
+	mu     sync.Mutex
+	text   strings.Builder // what the agent has said since its last step
+	all    strings.Builder // what it has said this turn
+	steps  int
+	seen   map[string]bool // this turn's steps; IDs may repeat in the next
+	doing  string
+	titles map[string]string
+}
+
+func (j *job) path(s string) string { return fmt.Sprintf("/tasks/%d/%s", j.t.ID, s) }
+
+// run does the task and reports how it ended.
+func (j *job) run(shutdown context.Context) (state string, err error) {
+	j.seen, j.titles = map[string]bool{}, map[string]string{}
+	limit := time.Duration(j.t.TimeLimitMinutes) * time.Minute
+	ctx, end := context.WithCancelCause(context.Background())
+	defer end(nil)
+	defer context.AfterFunc(shutdown, func() { end(errShutdown) })()
+	timer := time.AfterFunc(limit, func() { end(fmt.Errorf("reached the time limit of %s", short(limit))) })
+	defer timer.Stop()
+	// Stops with the job, not before: Meown needs to hear from us until the task is finished.
+	alive, quiet := context.WithCancel(context.Background())
+	defer quiet()
+	go j.heartbeat(alive, end)
+
+	after := j.t.Inputs[len(j.t.Inputs)-1].ID
+	err = j.work(ctx, &after)
+	if cause := context.Cause(ctx); cause != nil {
+		err = cause
+	}
+	body := obj{"after": after, "summary": j.summary(), "state": "failed"}
+	switch {
+	case errors.Is(err, errGone):
+		return "gone", nil
+	case err == nil:
+		return "done", nil // work has reported it
+	case errors.Is(err, errStopped):
+		body["state"], err = "stopped", nil
+	default:
+		body["error"] = reason(err)
+	}
+	state = body["state"].(string)
+	if ferr := j.m.must(context.Background(), j.path("finish"), body, &struct{}{}); ferr != nil && !errors.Is(ferr, errGone) {
+		err = errors.Join(err, ferr)
+	}
+	return state, err
+}
+
+// reason is an error in words for the chat; the log has the rest.
+func reason(err error) string {
+	if e := (*acp.RequestError)(nil); errors.As(err, &e) {
+		s := e.Message
+		var data struct{ Message, Details string }
+		if json.Unmarshal(e.Data, &data) == nil && data.Message+data.Details != "" {
+			s += ": " + data.Message + data.Details
+		}
+		if e.Code == acp.NewAuthRequired(nil).Code {
+			s += " (check the agent's API key)"
+		}
+		return s
+	}
+	first, _, _ := strings.Cut(err.Error(), "\n")
+	return first
+}
+
+var errStopped = errors.New("stopped")
+
+// work runs the agent until it has answered everything.
+func (j *job) work(ctx context.Context, after *int64) error {
+	cfg := j.o.Agent
+	cfg.Agent, cfg.Provider, cfg.Model, cfg.Key = j.t.Agent, j.t.Provider, j.t.Model, j.t.APIKey
+	cfg.Instructions = instructions(j.t)
+	// Kept between tasks, so an agent can carry on with its files in the same conversation.
+	cfg.Dir = filepath.Join(j.o.Dir, fmt.Sprintf("agent-%d-conversation-%d", j.t.BotID, j.t.ConversationID))
+	cfg.Label = "serve"
+	cfg.OnEvent = j.event
+	a, err := j.o.start(ctx, cfg)
+	if err != nil {
+		return fmt.Errorf("couldn't start the agent: %w", err)
+	}
+	defer a.Close()
+
+	inputs, prompt := j.t.Inputs, ""
+	if j.t.Context != "" {
+		prompt = "Recent messages in this conversation, for context:\n" + j.t.Context + "\n\nThe message for you:\n"
+	}
+	for turn := 1; ; turn++ {
+		for _, in := range inputs {
+			prompt += "@" + in.From + ": " + in.Text + "\n"
+			*after = in.ID
+		}
+		reason, err := j.turn(ctx, a, prompt)
+		if answer := j.answer(); answer != "" {
+			if aerr := j.m.must(context.Background(), j.path("answer"), obj{"turn": turn, "text": answer}, nil); aerr != nil {
+				return aerr
+			}
+		} else if err == nil && ctx.Err() == nil && reason != "end_turn" {
+			err = fmt.Errorf("the agent stopped without an answer (%s)", reason)
+		}
+		if err != nil || ctx.Err() != nil {
+			return err // run looks at why ctx ended
+		}
+		var fin struct{ Finished bool }
+		if err := j.m.must(ctx, j.path("finish"), obj{"after": *after, "state": "done", "summary": j.summary()}, &fin); err != nil || fin.Finished {
+			return err
+		}
+		// More messages came in while it worked.
+		var more struct{ Inputs []input }
+		if err := j.m.must(ctx, j.path("sync"), obj{"after": *after}, &more); err != nil {
+			return err
+		}
+		inputs, prompt = more.Inputs, ""
+		if len(inputs) == 0 {
+			inputs = []input{} // deleted since; try to finish again
+			turn--
+			continue
+		}
+	}
+}
+
+func (j *job) turn(ctx context.Context, a agent, prompt string) (reason string, err error) {
+	if prompt == "" {
+		return "end_turn", nil
+	}
+	j.mu.Lock()
+	j.text.Reset()
+	j.all.Reset()
+	clear(j.seen)
+	clear(j.titles)
+	j.mu.Unlock()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		reason, err = a.Prompt(context.Background(), prompt)
+	}()
+	select {
+	case <-done:
+	case <-ctx.Done():
+		a.Stop(done, 10*time.Second)
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			return "", errors.New("the agent didn't stop, so it was ended")
+		}
+	}
+	return reason, err
+}
+
+// heartbeat reports progress, and ends the job when it's told to stop or the task is gone.
+func (j *job) heartbeat(ctx context.Context, end context.CancelCauseFunc) {
+	tick := time.NewTicker(j.o.report)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+		var res struct{ Stop bool }
+		_, _, err := j.m.post(ctx, j.path("sync"), obj{"after": int64(1) << 62, "progress": j.progress()}, &res)
+		switch {
+		case ctx.Err() != nil:
+			return
+		case errors.Is(err, errGone):
+			end(errGone)
+			return
+		case err != nil:
+			j.o.Agent.Log.Warn("can't report progress; will keep trying", "task", j.t.ID, "err", err)
+		case res.Stop:
+			end(errStopped)
+		}
+	}
+}
+
+func (j *job) event(e runner.Event) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	switch e.Kind {
+	case "text":
+		j.text.WriteString(e.Text)
+		j.all.WriteString(e.Text)
+	case "tool":
+		if !j.seen[e.ID] {
+			j.seen[e.ID] = true
+			j.steps++
+			j.text.Reset() // what it said before a step is commentary, not the answer
+			j.all.WriteString("\n\n")
+		}
+		if e.Text != "" {
+			j.titles[e.ID] = e.Text
+		}
+		j.doing = j.titles[e.ID]
+		if e.Status == "completed" || e.Status == "failed" {
+			j.doing = ""
+		}
+	}
+}
+
+// answer is what to post for the turn: what the agent said after its last step.
+func (j *job) answer() string {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if s := strings.TrimSpace(j.text.String()); s != "" {
+		return s
+	}
+	return strings.TrimSpace(j.all.String())
+}
+
+func (j *job) summary() string {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	s := short(time.Since(j.began))
+	if n := j.steps; n == 1 {
+		s += ", 1 step"
+	} else if n > 1 {
+		s += fmt.Sprintf(", %d steps", n)
+	}
+	return s
+}
+
+func (j *job) progress() string {
+	s := j.summary()
+	if time.Since(j.began) < time.Minute { // don't count every second in the chat
+		if _, steps, ok := strings.Cut(s, ", "); ok {
+			s = steps
+		} else {
+			s = ""
+		}
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if doing := strings.Join(strings.Fields(j.doing), " "); doing != "" {
+		if r := []rune(doing); len(r) > 120 {
+			doing = string(r[:119]) + "…"
+		}
+		if s != "" {
+			s += ": "
+		}
+		s += doing
+	}
+	if s == "" {
+		return "thinking"
+	}
+	return s
+}
+
+// short is a duration to the second under a minute, and to the minute above.
+func short(d time.Duration) string {
+	switch {
+	case d < time.Minute:
+		return fmt.Sprintf("%ds", int(d.Seconds()))
+	case d < time.Hour:
+		return fmt.Sprintf("%dm", int(d.Minutes()))
+	case d%time.Hour < time.Minute:
+		return fmt.Sprintf("%dh", int(d.Hours()))
+	}
+	return fmt.Sprintf("%dh %dm", int(d.Hours()), int(d.Minutes())%60)
+}
+
+func instructions(t task) string {
+	s := "You are @" + t.Username + `, an AI agent in Meown, a team chat. Messages reach you as "@name: text".
+What you say after your last step is posted to the chat, so make it the answer: short, and in plain text.
+You work alone in a container: nobody sees your files or can answer questions while you work. If you need
+something, say so in your answer. Files in /workspace stay for your next task in this conversation.
+You can reach public websites over HTTP and HTTPS, and nothing else.`
+	if t.Instructions != "" {
+		s += "\n\nInstructions from the workspace's owner:\n" + t.Instructions
+	}
+	return s
+}

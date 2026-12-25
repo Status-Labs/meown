@@ -153,6 +153,8 @@ Errors: `{"error":{"code","message"}}`. The machine-readable version is `/api/v1
 | PATCH / DELETE | /api/v1/bots/{id} | owner changes `{display_name?, webhook_url?, commands?}`, or removes the bot (its messages stay) |
 | POST | /api/v1/bots/{id}/credentials | owner revokes the bot's tokens; new token and webhook secret |
 | GET / POST | /api/v1/conversations/{id}/commands | slash commands here; run `{command, text}` → `{message}` (the bot's reply, if any) |
+| GET / POST | /api/v1/workspaces/{id}/agents | AI agents: list; owner creates `{username, display_name?, agent, provider, model, api_key, instructions?, time_limit_minutes?}` |
+| PUT / DELETE | /api/v1/agents/{id} | owner changes an agent (`api_key` optional), or removes it |
 | GET | /api/v1/events | WebSocket, `?token=`; events `message.created`, `conversation.created`, `conversation.updated`, `workspace.joined`, `workspace.left`, `user.updated`, `message.updated`, `message.deleted`, `conversation.read`, `typing`, `presence` |
 
 ## Server settings
@@ -164,13 +166,14 @@ Environment variables for `meown-server` (the NixOS module sets these from `serv
 | `MEOWN_ADDR` | `:8080` | Listen address |
 | `MEOWN_WEB_DIR` | none | Built web client to serve at `/` |
 | `MEOWN_DATA_DIR` | `data` | Uploaded files (when not on S3) and the link-signing secret |
-| `MEOWN_SECRET` | generated into the data dir | Signs file links; keep it stable |
+| `MEOWN_SECRET` | generated into the data dir | Signs file links and encrypts AI agents' API keys; keep it stable |
 | `MEOWN_SIGNUP` | `open` | `open`, `invite` (needs an invite link) or `closed`; make the first account with `meown-server adduser` |
 | `MEOWN_TRUST_PROXY` | off | `1` behind Caddy/nginx: client address from `X-Forwarded-For` (for rate limits) |
 | `MEOWN_AUTH_PER_MINUTE` | `10` | Sign-in and sign-up attempts per address per minute |
 | `MEOWN_S3_BUCKET` | none | Store files in this bucket (Tigris by default) instead of on disk |
 | `MEOWN_S3_ENDPOINT`, `MEOWN_S3_REGION`, `MEOWN_S3_PREFIX`, `MEOWN_S3_PATH_STYLE` | `https://t3.storage.dev`, `auto`, none, off | Bucket details |
 | `MEOWN_S3_ACCESS_KEY_ID`, `MEOWN_S3_SECRET_ACCESS_KEY` | `AWS_*` equivalents | Bucket keys |
+| `MEOWN_RUNNER_TOKEN` | none | Turns on AI agents: the token their runner uses, at least 32 characters ([agents/README.md](agents/README.md)) |
 | `MEOWN_WEBHOOK_ALLOW_PRIVATE` | off | Let bot webhooks reach private addresses (local dev only) |
 
 `/healthz` answers if the process is up; `/readyz` also checks the database and reports the version.
@@ -201,7 +204,7 @@ make check  # everything before a merge: Go tests, web build + size budget, brow
             # (spins up its own server on :8091 and a throwaway database; needs `make db`)
 make test   # Go API tests only
 make e2e    # browser tests against an already running server (MEOWN_URL to point elsewhere)
-make size   # gzipped web client size vs. its budget (WEB_BUDGET_KB, default 295)
+make size   # gzipped web client size vs. its budget (WEB_BUDGET_KB, default 315)
 make nix-check  # Nix builds and a VM test of a whole server (needs KVM)
 ```
 

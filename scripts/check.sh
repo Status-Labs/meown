@@ -39,7 +39,8 @@ check_web() {
     -c 'DROP DATABASE IF EXISTS meown_check WITH (FORCE)' -c 'CREATE DATABASE meown_check' >/dev/null
   (cd server && go build -o "$tmp/meown-server" ./cmd/meown-server)
   MEOWN_DATABASE_URL="${db_url/\/meown\?/\/meown_check?}" MEOWN_ADDR="127.0.0.1:$port" \
-    MEOWN_WEB_DIR=web/dist MEOWN_DATA_DIR="$tmp/data" MEOWN_WEBHOOK_ALLOW_PRIVATE=1 MEOWN_AUTH_PER_MINUTE=100000 "$tmp/meown-server" >"$tmp/server.log" 2>&1 &
+    MEOWN_WEB_DIR=web/dist MEOWN_DATA_DIR="$tmp/data" MEOWN_WEBHOOK_ALLOW_PRIVATE=1 MEOWN_AUTH_PER_MINUTE=100000 \
+    MEOWN_RUNNER_TOKEN=browser-tests-runner-token-0123456789 "$tmp/meown-server" >"$tmp/server.log" 2>&1 &
   pid=$!
   for _ in $(seq 50); do curl -sf "http://127.0.0.1:$port/healthz" >/dev/null && break; sleep 0.1; done
   (cd e2e && npm install --silent && MEOWN_URL="http://127.0.0.1:$port" node run.mjs) || { echo "server log:"; tail -20 "$tmp/server.log"; exit 1; }

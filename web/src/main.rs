@@ -1,4 +1,5 @@
 mod api;
+mod agents;
 mod dialogs;
 mod state;
 
@@ -297,6 +298,7 @@ fn WorkspaceSection(ws: api::Workspace) -> impl IntoView {
                 {(!guest).then(|| view! {
                     <button class="icon i-plus" title="New channel" on:click=move |_| dialog.set(Some(Dialog::NewChannel(id)))></button>
                     <button class="icon i-people" title="People" on:click=move |_| dialog.set(Some(Dialog::Members(id)))></button>
+                    <button class="icon i-agent" title="AI agents" on:click=move |_| dialog.set(Some(Dialog::Agents(id)))></button>
                 })}
                 {owner.then(|| view! {
                     <button class="icon i-mail" title="Invite people" on:click=move |_| dialog.set(Some(Dialog::Invite(id)))></button>

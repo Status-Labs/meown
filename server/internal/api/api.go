@@ -32,6 +32,7 @@ type API struct {
 	secret []byte
 	log    *slog.Logger
 	hooks  *hooks
+	agents *agents
 	opts   Options
 	// authLimit caps sign-in and sign-up attempts per client address.
 	authLimit *limiter
@@ -49,6 +50,8 @@ type Options struct {
 	TrustProxy bool
 	// AuthPerMinute and AuthBurst limit sign-in and sign-up attempts per address (default 10, 10).
 	AuthPerMinute, AuthBurst int
+	// RunnerToken lets agent runners fetch tasks. Without it, AI agents are off.
+	RunnerToken string
 }
 
 const (
@@ -67,8 +70,10 @@ func New(s *store.Store, h *hub.Hub, blobs blob.Store, secret []byte, log *slog.
 	if opts.AuthBurst <= 0 {
 		opts.AuthBurst = 10
 	}
-	return &API{store: s, hub: h, blobs: blobs, secret: secret, log: log, opts: opts,
+	a := &API{store: s, hub: h, blobs: blobs, secret: secret, log: log, opts: opts,
 		authLimit: newLimiter(opts.AuthPerMinute, opts.AuthBurst), hooks: newHooks(s, log, opts.AllowPrivateWebhooks)}
+	a.agents = newAgents(a)
+	return a
 }
 
 // CORS lets the desktop app (origin tauri://localhost) and other clients call the API.
@@ -121,7 +126,11 @@ func (a *API) internal(w http.ResponseWriter, r *http.Request, err error) {
 }
 
 func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
-	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+	return readJSONLimit(w, r, v, 64<<10)
+}
+
+func readJSONLimit(w http.ResponseWriter, r *http.Request, v any, limit int64) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	if err := json.NewDecoder(r.Body).Decode(v); err != nil {
 		writeError(w, http.StatusBadRequest, "bad_request", "invalid JSON body")
 		return false
@@ -467,6 +476,7 @@ func (a *API) sendMessage(w http.ResponseWriter, r *http.Request) {
 	}
 	a.publish(members, "message.created", msg)
 	a.hooks.message(msg, currentUser(r).Bot)
+	a.agents.message(msg, currentUser(r).Bot)
 	writeJSON(w, http.StatusCreated, msg)
 }
 

@@ -1,8 +1,8 @@
 # AI agents
 
-`meown-runner` runs AI agents, each task in its own container. It's meant for a server of its own,
-apart from the Meown server. **This is a prototype:** it runs one task from the command line and
-isn't connected to Meown yet.
+People in Meown can give work to AI agents. `meown-runner` does that work, each task in its own
+container. It's meant for a server of its own, apart from the Meown server: it asks Meown for tasks,
+so it needs no public address and no access to the database.
 
 | Agent | Providers |
 | --- | --- |
@@ -10,14 +10,39 @@ isn't connected to Meown yet.
 | `claude` ([Claude Code](https://code.claude.com)) | `anthropic` |
 | `codex` ([Codex](https://developers.openai.com/codex)) | `openai` |
 
-## Try it
-Needs Go and rootless Podman.
+## Using agents
+A workspace owner opens **AI agents** next to the workspace's name and creates one: the agent, its
+provider and model, an API key, and instructions. Then any member can:
+
+- **Give it a task:** message it directly, or mention it (`@name`) in a channel it's in. A reply to
+  one of its messages works too. Guests can't.
+- **Add to the task** by writing to it again while it works.
+- **Stop it** with "stop" (in a channel, "@name stop").
+
+One message shows its progress; its answer comes as a new one. It works on one task at a time in each
+conversation, and keeps its files there for the next task. With a task, it gets the last 20 messages.
+
+Meown keeps the API key encrypted, with a key made from `MEOWN_SECRET`, and never shows it again. If
+that secret changes, owners have to enter their API keys again.
+
+## Run it
+Needs Go and rootless Podman. Give the server and the runner the same token:
 
 ```sh
 make agent-images                                      # build the agents' containers
 export MEOWN_AGENT_RUNTIME=$(scripts/agent-gvisor.sh)  # download gVisor and use it
 make agent-runner                                      # build bin/meown-runner
 
+export MEOWN_RUNNER_TOKEN=$(openssl rand -hex 32)      # also set this for meown-server
+MEOWN_URL=http://127.0.0.1:8080 bin/meown-runner serve
+```
+
+`-max` is how many tasks run at once (2). Run one `serve` per machine. Whoever has the runner token
+can collect tasks and their API keys, so guard it like the database password.
+
+## One task from the command line
+
+```sh
 export MEOWN_AGENT_KEY=...    # your provider's API key; give it a low spending limit
 bin/meown-runner run -agent opencode -provider openrouter -model <model> "Write a haiku to cat.txt"
 ```
@@ -81,9 +106,11 @@ agents. This is our reading of the providers' pages in December 2026; their term
 ## Tests
 `make agent-test` runs the real agents in containers against a fake model, with no key: a shell
 command, progress, follow-ups, stopping, and attempts to find the key or reach private addresses.
+`make agent-e2e` runs them through a whole Meown server.
 
 ## Not done yet
-- Connecting to Meown: a task queue, progress in the chat, creating agents in the web app
-- Surviving restarts: if the runner stops, its tasks stop. Their files stay
-- Disk limits, and cleaning up after a runner crash
+- Surviving restarts: if the runner stops, its tasks stop. Their files stay, and a message to the
+  agent starts a new task with them, but it doesn't remember the conversation beyond those 20 messages
+- Sending an agent attachments, or getting files back from it
+- Limits on disk space, and removing old tasks' files
 - Counting tokens and cost

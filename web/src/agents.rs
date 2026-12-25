@@ -1,0 +1,250 @@
+//! The AI agents dialog: a workspace's agents, and a form to create or change one.
+
+use leptos::ev;
+use leptos::html;
+use leptos::prelude::*;
+use leptos::task::spawn_local;
+
+use crate::api::{self, Agent};
+use crate::dialogs::{close, show_err, ErrorLine, Modal};
+use crate::state::AppState;
+use crate::Avatar;
+
+/// Each kind of agent and the providers it works with; the server checks them too.
+const KINDS: [(&str, &str, &[&str]); 3] = [
+    ("opencode", "OpenCode", &["openrouter", "anthropic", "openai"]),
+    ("claude", "Claude Code", &["anthropic"]),
+    ("codex", "Codex", &["openai"]),
+];
+const LIMITS: [(u32, &str); 5] = [(15, "15 minutes"), (60, "1 hour"), (180, "3 hours"), (480, "8 hours"), (720, "12 hours")];
+
+fn kind_name(kind: &str) -> &str {
+    KINDS.iter().find(|k| k.0 == kind).map_or(kind, |k| k.1)
+}
+
+/// A provider's name, what its model names look like, and where its keys come from.
+fn provider(p: &str) -> (&'static str, &'static str, &'static str) {
+    match p {
+        "anthropic" => ("Anthropic", "claude-sonnet-5-6", "platform.claude.com"),
+        "openai" => ("OpenAI", "Model ID", "platform.openai.com"),
+        _ => ("OpenRouter", "maker/model, from openrouter.ai/models", "openrouter.ai"),
+    }
+}
+
+#[component]
+pub fn Agents(ws: i64) -> impl IntoView {
+    let state = expect_context::<AppState>();
+    let list = RwSignal::new(None::<api::Agents>);
+    let err = RwSignal::new(None::<String>);
+    // The form, when open: for a new agent (None) or one to change.
+    let form = RwSignal::new(None::<Option<Agent>>);
+    let owner = state.workspaces.with_untracked(|w| w.iter().any(|w| w.id == ws && w.role == "owner"));
+    let load = move || {
+        let Some(token) = state.token() else { return };
+        spawn_local(async move {
+            match api::agents(&token, ws).await {
+                Ok(a) => list.set(Some(a)),
+                Err(e) => show_err(state, err, e),
+            }
+        });
+    };
+    load();
+    let message = move |username: String| {
+        let Some(token) = state.token() else { return };
+        spawn_local(async move {
+            match api::open_dm(&token, &username).await {
+                Ok(c) => {
+                    let id = c.id;
+                    state.upsert_conv(c);
+                    state.select(id);
+                    close(state);
+                }
+                Err(e) => show_err(state, err, e),
+            }
+        });
+    };
+    let done = Callback::new(move |()| {
+        form.set(None);
+        load();
+    });
+
+    move || match form.get() {
+        Some(agent) => view! { <AgentForm ws agent done/> }.into_any(),
+        None => view! {
+            <Modal title="AI agents">
+                <div class="stack">
+                    <p class="muted">"Agents do work you describe in a message: research, writing, code. Message one, or mention it in a channel it's in. Say \u{201c}stop\u{201d} to stop it."</p>
+                    {move || list.get().map(|l| {
+                        let enabled = l.enabled;
+                        view! {
+                            <ul class="people">
+                                {l.agents.into_iter().map(|a| {
+                                    let user = api::User { id: a.id, username: a.username.clone(), display_name: a.display_name.clone(), avatar: a.avatar.clone(), bot: true };
+                                    let username = a.username.clone();
+                                    let about = format!("@{} · {} · {}", a.username, kind_name(&a.agent), a.model);
+                                    let name = a.display_name.clone();
+                                    view! {
+                                        <li>
+                                            <Avatar user small=true/>
+                                            <div class="grow" title=about.clone()><div class="name">{name}</div><span class="muted small">{about.clone()}</span></div>
+                                            {owner.then(|| view! { <button class="link" on:click=move |_| form.set(Some(Some(a.clone())))>"Edit"</button> })}
+                                            <button class="ghost" on:click=move |_| message(username.clone())>"Message"</button>
+                                        </li>
+                                    }
+                                }).collect_view()}
+                            </ul>
+                            {if !enabled {
+                                view! { <p class="muted">"This server isn't set up to run agents yet."</p> }.into_any()
+                            } else if owner {
+                                view! { <button class="primary" on:click=move |_| form.set(Some(None))>"New agent"</button> }.into_any()
+                            } else {
+                                view! { <p class="muted">"Workspace owners can add agents."</p> }.into_any()
+                            }}
+                        }
+                    })}
+                    <ErrorLine err/>
+                </div>
+            </Modal>
+        }.into_any(),
+    }
+}
+
+/// A labelled part of the form. Taking a built view keeps the bundle small.
+fn field(label: &'static str, control: AnyView) -> AnyView {
+    view! { <label class="field">{label}{control}</label> }.into_any()
+}
+
+fn input(name: &'static str, max: &'static str, placeholder: String, value: String) -> AnyView {
+    view! { <input name=name maxlength=max placeholder=placeholder value=value /> }.into_any()
+}
+
+fn select(name: &'static str, options: Vec<(String, &'static str)>, selected: String, pick: impl Fn(String) + 'static) -> AnyView {
+    let options = options.into_iter()
+        .map(|(v, label)| {
+            let on = v == selected;
+            view! { <option value=v selected=on>{label}</option> }.into_any()
+        })
+        .collect::<Vec<_>>();
+    view! { <select name=name on:change=move |e| pick(event_target_value(&e))>{options}</select> }.into_any()
+}
+
+#[component]
+fn AgentForm(ws: i64, agent: Option<Agent>, done: Callback<()>) -> impl IntoView {
+    let state = expect_context::<AppState>();
+    let old = agent;
+    let id = old.as_ref().map(|a| a.id);
+    let get = |f: fn(&Agent) -> &String| old.as_ref().map(|a| f(a).clone()).unwrap_or_default();
+    let kind = RwSignal::new(old.as_ref().map_or("opencode".into(), |a| a.agent.clone()));
+    let prov = RwSignal::new(old.as_ref().map_or("openrouter".into(), |a| a.provider.clone()));
+    let limit = old.as_ref().map_or(60, |a| a.time_limit_minutes);
+    let (old_prov, old_model, hint) = (get(|a| &a.provider), get(|a| &a.model), get(|a| &a.key_hint));
+    let err = RwSignal::new(None::<String>);
+    let busy = RwSignal::new(false);
+    let sure = RwSignal::new(false);
+    let form = NodeRef::<html::Form>::new();
+    let (name, username, instructions) = (get(|a| &a.display_name), get(|a| &a.username), get(|a| &a.instructions));
+
+    let channels: Vec<AnyView> = state.channels(ws).into_iter()
+        .filter(|c| !c.members.iter().any(|m| Some(m.id) == id))
+        .map(|c| view! {
+            <label class="check"><input type="checkbox" name="channel" value=c.id.to_string() /><span>{crate::channel_label(&c)}</span></label>
+        }.into_any())
+        .collect();
+    let submit = move |e: ev::SubmitEvent| {
+        e.prevent_default();
+        let (Some(token), Some(form)) = (state.token(), form.get_untracked()) else { return };
+        let Ok(data) = web_sys::FormData::new_with_form(&form) else { return };
+        let text = |name: &str| data.get(name).as_string().unwrap_or_default();
+        let body = serde_json::json!({
+            "username": text("username"), "display_name": text("name"), "agent": text("agent"), "provider": text("provider"),
+            "model": text("model"), "instructions": text("instructions"), "api_key": text("key"),
+            "time_limit_minutes": text("limit").parse::<u32>().unwrap_or(60),
+        });
+        let join: Vec<i64> = data.get_all("channel").iter().filter_map(|v| v.as_string()?.parse().ok()).collect();
+        busy.set(true);
+        err.set(None);
+        spawn_local(async move {
+            match api::save_agent(&token, ws, id, &body).await {
+                Ok(a) => {
+                    for c in join {
+                        if let Ok(c) = api::add_channel_member(&token, c, &a.username).await {
+                            state.upsert_conv(c);
+                        }
+                    }
+                    done.run(());
+                }
+                Err(e) => {
+                    show_err(state, err, e);
+                    busy.set(false);
+                }
+            }
+        });
+    };
+    let remove = move |_| {
+        let (Some(token), Some(id)) = (state.token(), id) else { return };
+        if !sure.get_untracked() {
+            sure.set(true);
+            return;
+        }
+        spawn_local(async move {
+            match api::delete_agent(&token, id).await {
+                Ok(()) => done.run(()),
+                Err(e) => show_err(state, err, e),
+            }
+        });
+    };
+    // What depends on the chosen agent and provider: providers, model and key.
+    let model_and_key = move || {
+        let p = prov.get();
+        let (_, model, site) = provider(&p);
+        let same = p == old_prov; // a key and model only work with their own provider
+        let key = if same { format!("Keep the current key (…{hint})") } else { format!("From {site}") };
+        view! {
+            {field("Model", input("model", "100", model.into(), if same { old_model.clone() } else { String::new() }))}
+            {field("API key", view! { <input name="key" type="password" autocomplete="new-password" placeholder=key /> }.into_any())}
+        }.into_any()
+    };
+    let providers = move || {
+        let ps = KINDS.iter().find(|k| k.0 == kind.get()).map_or(&[][..], |k| k.2);
+        if !ps.contains(&prov.get_untracked().as_str()) {
+            prov.set(ps[0].into());
+        }
+        select("provider", ps.iter().map(|p| (p.to_string(), provider(p).0)).collect(), prov.get_untracked(), move |p| prov.set(p))
+    };
+    let title = if id.is_some() { format!("Edit @{username}") } else { "New agent".into() };
+
+    view! {
+        <Modal title>
+            <form class="stack" node_ref=form on:submit=submit autocomplete="off">
+                <div class="pair">
+                    {field("Name", input("name", "64", "Research helper".into(), name))}
+                    {id.is_none().then(|| field("Username", input("username", "32", "research".into(), String::new())))}
+                </div>
+                <div class="pair">
+                    {field("Agent", select("agent", KINDS.map(|k| (k.0.to_string(), k.1)).into(), kind.get_untracked(), move |k| kind.set(k)))}
+                    {field("Provider", providers.into_any())}
+                </div>
+                {model_and_key.into_any()}
+                <p class="muted small">"The provider bills this key for every task any member gives the agent, so set a spending limit on it there. A Claude or ChatGPT subscription won't work here."</p>
+                {field("Instructions (optional)", view! {
+                    <textarea name="instructions" rows="3" maxlength="8000" placeholder="What it's for, and how it should answer">{instructions}</textarea>
+                }.into_any())}
+                {field("Stop a task after", select("limit", LIMITS.map(|l| (l.0.to_string(), l.1)).into(), limit.to_string(), |_| ()))}
+                {(!channels.is_empty()).then(|| view! {
+                    <div class="field">"Add to channels"
+                        <div class="checklist">{channels}</div>
+                        <span class="muted small">"When it's given a task, it's sent the last 20 messages there."</span>
+                    </div>
+                }.into_any())}
+                <ErrorLine err/>
+                <div class="actions">
+                    <button class="primary" disabled=move || busy.get()>{if id.is_some() { "Save" } else { "Create agent" }}</button>
+                    {id.map(|_| view! {
+                        <button type="button" class="danger-link" on:click=remove>{move || if sure.get() { "Really remove?" } else { "Remove agent" }}</button>
+                    }.into_any())}
+                    <button type="button" class="link" on:click=move |_| done.run(())>"Cancel"</button>
+                </div>
+            </form>
+        </Modal>
+    }
+}

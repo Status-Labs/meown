@@ -6,6 +6,7 @@
 package main
 
 import (
+	"flag"
 	"log"
 	"net/http"
 
@@ -13,6 +14,8 @@ import (
 )
 
 func main() {
-	log.Print(`listening on http://127.0.0.1:8898; the key is "fake"`)
-	log.Fatal(http.ListenAndServe("127.0.0.1:8898", &fakemodel.Server{Key: "fake"}))
+	key := flag.String("key", "fake", "the API key to accept")
+	flag.Parse()
+	log.Printf("listening on http://127.0.0.1:8898; the key is %q", *key)
+	log.Fatal(http.ListenAndServe("127.0.0.1:8898", &fakemodel.Server{Key: *key}))
 }

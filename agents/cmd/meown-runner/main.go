@@ -1,8 +1,11 @@
 // Command meown-runner runs AI agents for Meown, each in its own container.
 //
+//	MEOWN_URL=https://chat.example.com MEOWN_RUNNER_TOKEN=... meown-runner serve
 //	MEOWN_AGENT_KEY=... meown-runner run -agent opencode -provider openrouter -model <model> "Do this"
 //
-// For now it runs one task from the command line. Lines typed afterwards are follow-ups.
+// serve runs the tasks people give agents in Meown. Run one per machine.
+//
+// run does one task from the command line. Lines typed afterwards are follow-ups.
 // Ctrl+C stops what the agent is doing; Ctrl+C again (or when it's idle) ends the task.
 package main
 
@@ -19,17 +22,45 @@ import (
 	"time"
 
 	"meown/agents/internal/runner"
+	"meown/agents/internal/serve"
 )
 
 func main() {
-	if len(os.Args) < 2 || os.Args[1] != "run" {
-		fmt.Fprintln(os.Stderr, "usage: meown-runner run [options] \"the task\"   (-h for options)")
+	commands := map[string]func([]string) error{"run": run, "serve": serveTasks}
+	if len(os.Args) < 2 || commands[os.Args[1]] == nil {
+		fmt.Fprintln(os.Stderr, "usage: meown-runner serve [options]   or   meown-runner run [options] \"the task\"   (-h for options)")
 		os.Exit(2)
 	}
-	if err := run(os.Args[2:]); err != nil {
+	if err := commands[os.Args[1]](os.Args[2:]); err != nil {
 		fmt.Fprintln(os.Stderr, "meown-runner:", err)
 		os.Exit(1)
 	}
+}
+
+func serveTasks(args []string) error {
+	fs := flag.NewFlagSet("serve", flag.ExitOnError)
+	o := serve.Options{URL: os.Getenv("MEOWN_URL"), Token: os.Getenv("MEOWN_RUNNER_TOKEN")}
+	os.Unsetenv("MEOWN_RUNNER_TOKEN")
+	fs.StringVar(&o.Dir, "dir", "tasks", "folder for the tasks' files")
+	fs.IntVar(&o.Max, "max", 2, "tasks to run at once")
+	fs.StringVar(&o.Agent.Runtime, "runtime", os.Getenv("MEOWN_AGENT_RUNTIME"), "container runtime, such as a path to gVisor's runsc")
+	fs.StringVar(&o.Agent.Memory, "memory", "1500m", "memory limit for each task")
+	fs.StringVar(&o.Agent.CPUs, "cpus", "1", "CPU limit for each task")
+	fs.StringVar(&o.Agent.BaseURL, "base-url", "", "use this address for every provider (testing)")
+	fs.Parse(args)
+	if o.Max < 1 {
+		return fmt.Errorf("-max must be at least 1")
+	}
+	o.Agent.Log = slog.New(slog.NewTextHandler(os.Stderr, nil))
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := runner.RemoveLeftovers(ctx, "", "serve"); err != nil {
+		return err
+	}
+	if o.Agent.Runtime == "" {
+		o.Agent.Log.Warn("no -runtime: agents run without gVisor")
+	}
+	return serve.Run(ctx, o)
 }
 
 func run(args []string) error {

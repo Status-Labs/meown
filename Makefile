@@ -3,7 +3,7 @@ export PATH := $(PATH):/usr/local/go/bin:$(HOME)/.cargo/bin
 CONTAINER := $(shell command -v podman || command -v docker)
 DB_URL ?= postgres://meown:meown@localhost:55440/meown?sslmode=disable
 
-.PHONY: db db-stop server web web-watch dev test e2e check size cli bot desktop-dev desktop nix-check agent-images agent-runner agent-test
+.PHONY: db db-stop server web web-watch dev test e2e check size cli bot desktop-dev desktop nix-check agent-images agent-runner agent-test agent-e2e
 
 db: ## Start Postgres on localhost:55440
 	$(CONTAINER) start meown-db 2>/dev/null || $(CONTAINER) run -d --name meown-db \
@@ -58,6 +58,9 @@ agent-runner: ## Build the AI agent runner into bin/meown-runner
 
 agent-test: ## Run the real agents in gVisor containers against a fake model; needs podman and agent-images
 	runtime=$$(scripts/agent-gvisor.sh) && cd agents && MEOWN_AGENT_TEST=1 MEOWN_AGENT_RUNTIME=$$runtime go test -count=1 -parallel 3 -timeout 5m ./internal/runner
+
+agent-e2e: db ## Real agents answering in a throwaway Meown server, with a fake model; needs agent-images
+	scripts/agent-e2e.sh
 
 nix-check: ## Nix builds and a VM test of a whole Meown server (needs KVM)
 	nix flake check

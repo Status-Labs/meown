@@ -39,29 +39,34 @@ type CommandInfo struct {
 // Returns ErrConflict if the username is taken.
 func (s *Store) CreateBot(ctx context.Context, wsID, createdBy int64, username, displayName string, webhookURL *string, secret string, commands []BotCommand) (Bot, error) {
 	var id int64
-	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		// '!' is never a valid bcrypt hash, so nobody can log in as a bot.
-		err := tx.QueryRow(ctx, `INSERT INTO users (username, display_name, password_hash, is_bot) VALUES ($1, $2, '!', true)
-			RETURNING id`, username, displayName).Scan(&id)
-		if isUniqueViolation(err) {
-			return ErrConflict
-		}
-		if err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `INSERT INTO bots (user_id, workspace_id, created_by, webhook_url, webhook_secret)
-			VALUES ($1, $2, $3, $4, $5)`, id, wsID, createdBy, webhookURL, secret); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'bot')`, wsID, id); err != nil {
-			return err
-		}
-		return setCommands(ctx, tx, id, commands)
+	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) (err error) {
+		id, err = createBot(ctx, tx, wsID, createdBy, username, displayName, webhookURL, secret, commands)
+		return err
 	})
 	if err != nil {
 		return Bot{}, err
 	}
 	return s.Bot(ctx, id)
+}
+
+func createBot(ctx context.Context, tx pgx.Tx, wsID, createdBy int64, username, displayName string, webhookURL *string, secret string, commands []BotCommand) (id int64, err error) {
+	// '!' is never a valid bcrypt hash, so nobody can log in as a bot.
+	err = tx.QueryRow(ctx, `INSERT INTO users (username, display_name, password_hash, is_bot) VALUES ($1, $2, '!', true)
+		RETURNING id`, username, displayName).Scan(&id)
+	if isUniqueViolation(err) {
+		return 0, ErrConflict
+	}
+	if err != nil {
+		return 0, err
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO bots (user_id, workspace_id, created_by, webhook_url, webhook_secret)
+		VALUES ($1, $2, $3, $4, $5)`, id, wsID, createdBy, webhookURL, secret); err != nil {
+		return 0, err
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'bot')`, wsID, id); err != nil {
+		return 0, err
+	}
+	return id, setCommands(ctx, tx, id, commands)
 }
 
 func setCommands(ctx context.Context, tx pgx.Tx, botID int64, commands []BotCommand) error {

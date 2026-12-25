@@ -79,6 +79,10 @@ func run(log *slog.Logger) error {
 		AllowPrivateWebhooks: os.Getenv("MEOWN_WEBHOOK_ALLOW_PRIVATE") == "1",
 		Signup:               env("MEOWN_SIGNUP", api.SignupOpen),
 		TrustProxy:           os.Getenv("MEOWN_TRUST_PROXY") == "1",
+		RunnerToken:          os.Getenv("MEOWN_RUNNER_TOKEN"),
+	}
+	if n := len(opts.RunnerToken); n > 0 && n < 32 {
+		return errors.New("MEOWN_RUNNER_TOKEN must be at least 32 characters, e.g. from: openssl rand -hex 32")
 	}
 	opts.AuthPerMinute, _ = strconv.Atoi(os.Getenv("MEOWN_AUTH_PER_MINUTE"))
 	opts.AuthBurst = opts.AuthPerMinute
@@ -90,6 +94,7 @@ func run(log *slog.Logger) error {
 	a := api.New(st, hub.New(), blobs, secret, log, opts)
 	a.Routes(mux)
 	go a.Janitor(ctx)
+	go a.WatchAgentTasks(ctx)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) })
 	// readyz also checks the database, for deploy health checks and uptime monitors.
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {

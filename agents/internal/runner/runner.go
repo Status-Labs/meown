@@ -37,6 +37,7 @@ type Config struct {
 	Image   string // overrides the agent's image
 	Memory  string // default "2g"
 	CPUs    string // default "1"
+	Label   string // marks the container, for RemoveLeftovers
 
 	BaseURL string // overrides the provider's address, for tests
 	Log     *slog.Logger
@@ -167,7 +168,7 @@ func (t *Task) podmanArgs(work, home string, env map[string]string, command []st
 	if t.cfg.Runtime != "" {
 		args = append(args, "--runtime", t.cfg.Runtime)
 	}
-	args = append(args, "run", "--rm", "-i", "--name", t.name, "--label", "meown-task", "--pull=never",
+	args = append(args, "run", "--rm", "-i", "--name", t.name, "--label", "meown-task="+t.cfg.Label, "--pull=never",
 		"--network=none", "--read-only", "--tmpfs", "/tmp:rw,size=512m,mode=1777",
 		"--cap-drop=all", "--security-opt=no-new-privileges",
 		"--userns=keep-id:uid=1000,gid=1000", "--user", "1000:1000",
@@ -294,6 +295,21 @@ func (t *Task) Close() {
 			os.RemoveAll(t.sockDir)
 		}
 	})
+}
+
+// RemoveLeftovers removes containers with a label, left by a runner that was killed.
+func RemoveLeftovers(ctx context.Context, podman, label string) error {
+	podman = or(podman, "podman")
+	out, err := exec.CommandContext(ctx, podman, "ps", "--all", "--quiet", "--filter", "label=meown-task="+label).Output()
+	if err != nil {
+		return fmt.Errorf("list containers: %w", err)
+	}
+	for _, id := range strings.Fields(string(out)) {
+		if err := exec.CommandContext(ctx, podman, "rm", "--force", "--time", "2", id).Run(); err != nil {
+			return fmt.Errorf("remove container %s: %w", id, err)
+		}
+	}
+	return nil
 }
 
 // explain adds the end of the agent's error output, which usually says what went wrong.

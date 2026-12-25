@@ -12,6 +12,7 @@ const (
 	authNone    authKind = iota // public
 	authUser                    // a session, or an API token (read scope for GET, write scope otherwise)
 	authSession                 // a session only: managing API tokens, logging out
+	authRunner                  // an agent runner, with the server's runner token
 )
 
 // route is one endpoint: how to serve it and how to document it. Routes() and the
@@ -129,6 +130,22 @@ func (a *API) routes() []route {
 		{pattern: "POST /api/v1/conversations/{id}/commands", summary: "Run a slash command; the bot's reply, if any, is posted and returned", auth: authUser,
 			body: RunCommandRequest{}, resp: commandResult{}, h: a.runCommand},
 
+		// AI agents
+		{pattern: "GET /api/v1/workspaces/{id}/agents", summary: "AI agents in a workspace, and whether this server can run them", auth: authUser, resp: agentList{}, h: a.listAgents},
+		{pattern: "POST /api/v1/workspaces/{id}/agents", summary: "Create an AI agent (owners). Add it to a channel or DM it, then mention it to give it a task", auth: authUser,
+			body: AgentRequest{}, resp: store.Agent{}, status: 201, h: a.createAgent},
+		{pattern: "PUT /api/v1/agents/{id}", summary: "Change an agent (owners). Leave api_key out to keep the current one; the username can't change", auth: authUser,
+			body: AgentRequest{}, resp: store.Agent{}, h: a.updateAgent},
+		{pattern: "DELETE /api/v1/agents/{id}", summary: "Remove an agent (owners). Its messages stay", auth: authUser, status: 204, h: a.deleteBot},
+
+		// for agent runners
+		{pattern: "POST /api/v1/runner/claim", summary: "Wait for a task (up to 25 s); 204 if there is none", auth: authRunner, body: ClaimRequest{}, resp: runnerTask{}, h: a.claimTask},
+		{pattern: "POST /api/v1/runner/tasks/{id}/sync", summary: "Report progress and get new messages; at least every 30 s, or the task is failed", auth: authRunner,
+			body: SyncRequest{}, resp: syncResponse{}, h: a.syncTask},
+		{pattern: "POST /api/v1/runner/tasks/{id}/answer", summary: "Post an answer. Retrying with the same turn is safe", auth: authRunner, body: AnswerRequest{}, status: 204, h: a.answerTask},
+		{pattern: "POST /api/v1/runner/tasks/{id}/finish", summary: "End a task. finished is false if there are new messages to answer first", auth: authRunner,
+			body: FinishRequest{}, resp: finishResponse{}, h: a.finishTask},
+
 		{pattern: "GET /api/v1/openapi.json", summary: "This API description (OpenAPI 3.1)", h: a.openapi},
 	}
 }
@@ -141,6 +158,8 @@ func (a *API) Routes(mux *http.ServeMux) {
 			h = a.authed(h)
 		case authSession:
 			h = a.authed(a.sessionOnly(h))
+		case authRunner:
+			h = a.runnerOnly(h)
 		}
 		mux.HandleFunc(rt.pattern, h)
 	}
