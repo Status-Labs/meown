@@ -52,6 +52,10 @@ The desktop app is the web UI plus a small shell (`desktop/src`):
   The .deb registers the scheme; an AppImage registers itself when first run.
 - **One instance**: launching again focuses the running window.
 - **Links and downloads** open in the system browser.
+- **Updates**: the app looks for a newer GitHub release when it starts and every 4 hours, and offers
+  to install it. Updates must be signed with the key whose public half is in `desktop/tauri.conf.json`.
+  The "Desktop release" workflow builds, signs and publishes them. A fork needs its own key
+  (`cargo tauri signer generate`) and endpoint.
 
 The shell's glue in the page is `desktop/src/desktop.js`, so the web bundle carries no desktop
 code; `e2e/desktop.mjs` tests it against the real UI with the Tauri bridge stubbed.

@@ -46,6 +46,44 @@
     if (e.ctrlKey && !e.shiftKey && e.key.toLowerCase() === 'q') call('quit');
   });
 
+  // Offers a new version of the app. "Later" hides it until the app is next opened.
+  const offerUpdate = version => {
+    const box = document.createElement('div');
+    box.className = 'modal desktop-update';
+    box.setAttribute('role', 'status');
+    box.style.cssText = 'position:fixed;left:12px;bottom:68px;width:256px;padding:12px;z-index:9;display:grid;gap:10px';
+    const text = document.createElement('div');
+    text.textContent = `Meown ${version} is ready to install.`;
+    const row = document.createElement('div');
+    row.style.cssText = 'display:flex;gap:8px';
+    const button = (label, kind, onclick) => {
+      const b = document.createElement('button');
+      Object.assign(b, { textContent: label, className: kind, onclick });
+      row.append(b);
+    };
+    button('Update', 'primary', () => {
+      row.style.display = 'none';
+      text.textContent = 'Updating… Meown restarts when it’s done.';
+      call('install_update').catch(e => {
+        console.warn('update failed:', e);
+        text.textContent = 'The update didn’t install. ';
+        const a = document.createElement('a');
+        Object.assign(a, { textContent: 'Download it', className: 'link', target: '_blank',
+          href: 'https://github.com/Status-Labs/meown/releases/latest' });
+        text.append(a);
+      });
+    });
+    button('Later', 'ghost', () => box.remove());
+    box.append(text, row);
+    document.body.append(box);
+  };
+  let checks;
+  const checkUpdate = () => call('check_update').then(version => {
+    if (version) { clearInterval(checks); offerUpdate(version); }
+  });
+  checks = setInterval(checkUpdate, 4 * 3600e3);
+  setTimeout(checkUpdate, 5000);
+
   // The unread count, which the app keeps in the title as "(3) Meown", goes to the tray badge.
   let last = -1;
   const sync = () => {
