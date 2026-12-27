@@ -44,6 +44,13 @@ async function basics(username, kind, provider) {
   await a.say("RUN: cat note.txt; env | grep -c fake-key"); // a new task keeps the files, and has no key
   await a.until(/made-by-42\s+0/);
   await a.until(/^Finished/);
+  await a.next();
+  await a.say("RUN: echo likes-tea-$((40+2)) > notes.md");
+  await a.until(/^Finished/);
+  await a.next();
+  await a.say("NOTES: ?"); // its notes come with the next task
+  await a.until(/likes-tea-42/);
+  await a.until(/^Finished/);
   console.log("ok", username, kind, provider);
   return a;
 }

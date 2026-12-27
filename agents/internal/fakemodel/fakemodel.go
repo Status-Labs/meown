@@ -5,6 +5,7 @@
 //	RUN: <command>   calls the agent's shell tool, then answers "RESULT: <output>"
 //	STEPS: <n>       runs n shell commands of 50 seconds, one at a time, then answers "DONE: <n> steps"
 //	SLOW: <n>        writes a word a second for n seconds
+//	NOTES: ?         answers with the first line of the notes it was given
 //	anything else    answers "ECHO: <text>"
 package fakemodel
 
@@ -41,7 +42,9 @@ type reply struct {
 	args string
 }
 
-var directive = regexp.MustCompile(`(RUN|STEPS|SLOW|SAY): ([^\n<"]+)`)
+var directive = regexp.MustCompile(`(RUN|STEPS|SLOW|SAY|NOTES): ([^\n<"]+)`)
+
+var notes = regexp.MustCompile(`Your notes from earlier tasks[^\n]*\n([^\n]+)`)
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(r.Body)
@@ -101,6 +104,9 @@ func plan(history, tools any) reply {
 			last := d[len(d)-1]
 			kind, arg, result = last[1], strings.TrimSpace(last[2]), ""
 			steps = 0
+			if n := notes.FindStringSubmatch(text(m["content"])); kind == "NOTES" && n != nil {
+				arg = n[1]
+			}
 		}
 	}
 	switch kind {

@@ -20,7 +20,9 @@ provider and model, an API key, and instructions. Then any member can:
 - **Stop it** with "stop" (in a channel, "@name stop").
 
 One message shows its progress; its answer comes as a new one. It works on one task at a time in each
-conversation, and keeps its files there for the next task. With a task, it gets the last 20 messages.
+conversation, and keeps its files there for the next task. With a task, it gets the last 20 messages
+and its own notes: each agent keeps a `notes.md` in each conversation with what it wants to remember.
+Ask it what's in its notes, or to change them. Everyone in the conversation shares them.
 
 Meown keeps the API key encrypted, with a key made from `MEOWN_SECRET`, and never shows it again. If
 that secret changes, owners have to enter their API keys again.
@@ -37,7 +39,9 @@ export MEOWN_RUNNER_TOKEN=$(openssl rand -hex 32)      # also set this for meown
 MEOWN_URL=http://127.0.0.1:8080 bin/meown-runner serve
 ```
 
-`-max` is how many tasks run at once (2). Run one `serve` per machine. Whoever has the runner token
+`-max` is how many tasks run at once (2). An agent's files can take 2 GB in each conversation
+(`-disk`); a task that goes over ends. Files unused for 30 days (`-keep`) are removed, or sooner if
+less than 5 GB of disk is free; notes stay for a year. Run one `serve` per machine. Whoever has the runner token
 can collect tasks and their API keys, so guard it like the database password.
 
 ### On NixOS
@@ -128,5 +132,4 @@ command, progress, follow-ups, stopping, and attempts to find the key or reach p
 - Surviving restarts: if the runner stops, its tasks stop. Their files stay, and a message to the
   agent starts a new task with them, but it doesn't remember the conversation beyond those 20 messages
 - Sending an agent attachments, or getting files back from it
-- Limits on disk space, and removing old tasks' files
 - Counting tokens and cost
