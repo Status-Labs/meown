@@ -889,12 +889,13 @@ fn MessageRow(msg: UiMessage, head: bool) -> impl IntoView {
                     let body = body.clone();
                     let edited = msg.edited;
                     move || (!body.is_empty()).then(|| view! {
-                        <div class="text">{body.clone()}{edited.then(|| view! { <span class="edited">" (edited)"</span> })}</div>
+                        <div class="text">{linkify(&body)}{edited.then(|| view! { <span class="edited">" (edited)"</span> })}</div>
                     })
                 }>
                     <MessageEditor conv id=id.unwrap_or(0) body=body.clone()/>
                 </Show>
                 {(!msg.attachments.is_empty()).then(|| view! { <Attachments list=msg.attachments.clone()/> })}
+                {msg.preview.clone().map(|p| view! { <LinkPreview p id=id.filter(|_| mine)/> })}
                 {(!reactions.is_empty()).then(|| view! {
                     <div class="reactions">
                         {reactions.into_iter().map(|r| {
@@ -996,6 +997,62 @@ fn MessageEditor(conv: i64, id: i64, body: String) -> impl IntoView {
     }
 }
 
+/// Message text with its web links made clickable. The server finds the link to preview the same
+/// way (server/internal/preview).
+fn linkify(body: &str) -> Vec<AnyView> {
+    let mut out = vec![];
+    let (mut rest, mut from) = (body, 0);
+    while let Some(at) = rest[from..].find("http").map(|i| i + from) {
+        let tail = &rest[at..];
+        let end = tail.find(|c: char| c.is_whitespace() || "<>\"`".contains(c)).unwrap_or(tail.len());
+        let mut url = &tail[..end];
+        while let Some(c) = url.chars().last().filter(|c| ".,;:!?'*_".contains(*c) || *c == ')' && !url.contains('(')) {
+            url = &url[..url.len() - c.len_utf8()];
+        }
+        if !url.strip_prefix("https://").or(url.strip_prefix("http://")).is_some_and(|host| !host.is_empty()) {
+            from = at + 4;
+            continue;
+        }
+        out.push(rest[..at].to_string().into_any());
+        out.push(view! { <a href=url.to_string() target="_blank" rel="noopener noreferrer">{url.to_string()}</a> }.into_any());
+        rest = &tail[url.len()..];
+        from = 0;
+    }
+    out.push(rest.to_string().into_any());
+    out
+}
+
+/// A size that fits in the chat, for reserving an image's space before it loads.
+fn image_size(w: Option<u32>, h: Option<u32>) -> String {
+    let (w, h) = (w.unwrap_or(1) as f64, h.unwrap_or(1) as f64);
+    let k = (360.0 / w).min(280.0 / h).min(1.0);
+    format!("width:{}px;height:{}px", (w * k).round().max(40.0) as u32, (h * k).round().max(40.0) as u32)
+}
+
+/// Where a message's link leads: just the picture for a GIF, otherwise a card. `id` is the message,
+/// if its preview can be removed.
+#[component]
+fn LinkPreview(p: api::Preview, id: Option<i64>) -> impl IntoView {
+    let state = expect_context::<AppState>();
+    let size = image_size(p.width, p.height);
+    let image = p.image_url.map(|u| view! { <img src=api::abs(&u) alt=p.title.clone() style=size loading="lazy"/> });
+    view! {
+        <div class="preview">
+            <a href=p.url target="_blank" rel="noopener noreferrer" class:card=!p.image_only>
+                {(!p.image_only).then(|| view! {
+                    <span class="muted small">{p.site}</span>
+                    <span class="preview-title">{p.title}</span>
+                    <span class="preview-text muted">{p.description}</span>
+                })}
+                {image}
+            </a>
+            {id.map(|i| view! {
+                <button class="icon i-close" title="Remove preview" on:click=move |_| state.delete_preview(i)></button>
+            })}
+        </div>
+    }
+}
+
 /// Images (sized up front so nothing jumps when they load) and file cards.
 #[component]
 fn Attachments(list: Vec<Attachment>) -> impl IntoView {
@@ -1004,9 +1061,7 @@ fn Attachments(list: Vec<Attachment>) -> impl IntoView {
     view! {
         <div class="attachments">
             {images.into_iter().map(|a| {
-                let (w, h) = (a.width.unwrap_or(1) as f64, a.height.unwrap_or(1) as f64);
-                let k = (360.0 / w).min(280.0 / h).min(1.0);
-                let style = format!("width:{}px;height:{}px", (w * k).round().max(40.0) as u32, (h * k).round().max(40.0) as u32);
+                let style = image_size(a.width, a.height);
                 let src = api::abs(a.thumb_url.as_deref().unwrap_or(&a.url));
                 let name = a.name.clone();
                 let title = a.name.clone();

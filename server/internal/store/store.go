@@ -56,6 +56,8 @@ type Message struct {
 	Attachments    []Attachment `json:"attachments"`
 	ReplyTo        *ReplyRef    `json:"reply_to"`
 	Reactions      []Reaction   `json:"reactions"`
+	// Preview is added a moment after sending, if the message has a link.
+	Preview *LinkPreview `json:"preview"`
 }
 
 // ReplyRef is a short quote of the message being replied to.
@@ -231,10 +233,10 @@ const conversationCols = `
 	EXISTS (SELECT 1 FROM conversation_members cm
 	        JOIN workspace_members wm ON wm.user_id = cm.user_id AND wm.workspace_id = c.workspace_id
 	        WHERE cm.conversation_id = c.id AND wm.role = 'guest'),
-	(SELECT COALESCE(json_agg(`+userJSON+` ORDER BY u.id), '[]')
+	(SELECT COALESCE(json_agg(` + userJSON + ` ORDER BY u.id), '[]')
 	   FROM conversation_members cm JOIN users u ON u.id = cm.user_id WHERE cm.conversation_id = c.id),
 	(SELECT row_to_json(x) FROM (
-	   SELECT `+messageCols+`
+	   SELECT ` + messageCols + `
 	   FROM messages m WHERE m.conversation_id = c.id AND m.deleted_at IS NULL ORDER BY m.id DESC LIMIT 1) x)`
 
 func scanConversation(r pgx.Row) (Conversation, error) {
@@ -338,13 +340,16 @@ const messageCols = `m.id, m.conversation_id, m.author_id, m.body, m.client_id, 
 	   FROM messages q WHERE q.id = m.reply_to_id) AS reply_to,
 	(SELECT COALESCE(json_agg(json_build_object('emoji', x.emoji, 'user_ids', x.users) ORDER BY x.first), '[]') FROM (
 	   SELECT emoji, array_agg(user_id ORDER BY created_at) AS users, min(created_at) AS first
-	   FROM reactions WHERE message_id = m.id GROUP BY emoji) x) AS reactions`
+	   FROM reactions WHERE message_id = m.id GROUP BY emoji) x) AS reactions,
+	(SELECT json_build_object('url', p.url, 'site', p.site, 'title', p.title, 'description', p.description,
+	        'image_only', p.image_only, 'width', p.width, 'height', p.height)
+	   FROM link_previews p WHERE p.message_id = m.id) AS preview`
 
 func scanMessage(r pgx.Row) (Message, error) {
 	var m Message
-	var att, reply, reactions []byte
+	var att, reply, reactions, preview []byte
 	if err := r.Scan(&m.ID, &m.ConversationID, &m.AuthorID, &m.Body, &m.ClientID, &m.CreatedAt, &m.EditedAt,
-		&att, &reply, &reactions); err != nil {
+		&att, &reply, &reactions, &preview); err != nil {
 		return m, err
 	}
 	m.CreatedAt = m.CreatedAt.UTC()
@@ -355,6 +360,12 @@ func scanMessage(r pgx.Row) (Message, error) {
 	if reply != nil {
 		m.ReplyTo = new(ReplyRef)
 		if err := json.Unmarshal(reply, m.ReplyTo); err != nil {
+			return m, err
+		}
+	}
+	if preview != nil {
+		m.Preview = new(LinkPreview)
+		if err := json.Unmarshal(preview, m.Preview); err != nil {
 			return m, err
 		}
 	}

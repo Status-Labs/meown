@@ -14,7 +14,13 @@ const api = async (token, method, path, body) => {
 
 // The bot: /echo answers inline, /fail errors, and any message gets a reply via the API.
 let botToken;
+const gif = Buffer.from('R0lGODlhQAAwAIAAAP8AAAAAACwAAAAAQAAwAAACOoSPqcvtD6OctNqLs968+w+G4kiW5omm6sq27gvH8kzX9o3n+s73/g8MCofEovGITCqXzKbzCY1Kp9QCADs=', 'base64');
 const hook = http.createServer(async (req, res) => {
+  if (req.url === '/cat') { // a page about a GIF, for the link preview
+    res.writeHead(200, { 'Content-Type': 'text/html' }).end('<meta property="og:title" content="Cat"><meta property="og:image" content="/cat.gif">');
+    return;
+  }
+  if (req.url === '/cat.gif') { res.writeHead(200, { 'Content-Type': 'image/gif' }).end(gif); return; }
   let body = '';
   for await (const c of req) body += c;
   const e = JSON.parse(body);
@@ -73,6 +79,17 @@ step('a failing command shows an error by the composer');
 await send(a, '/notacommand stays text');
 await a.waitForSelector('.msg .text:text("/notacommand stays text")');
 step('unknown /words are sent as ordinary messages');
+
+const cat = `http://127.0.0.1:${hook.address().port}/cat`;
+await a.fill('.composer textarea', `look (${cat}).`);
+await a.keyboard.press('Enter');
+const row = `.msg:has(.text a[href="${cat}"]):not(:has-text("I saw"))`; // the bot repeats it
+await a.waitForFunction(sel => document.querySelector(sel)?.naturalWidth === 64, `.preview a[href="${cat}"] img`);
+await shot(a, 'link-preview');
+await a.hover(row);
+await a.click(`${row} .preview button[title="Remove preview"]`);
+await a.waitForSelector(`${row} .preview`, { state: 'detached' });
+step('a link is clickable and shows its GIF; the author can remove the preview');
 
 hook.close();
 await finish();

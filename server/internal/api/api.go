@@ -29,11 +29,12 @@ type API struct {
 	hub   *hub.Hub
 	blobs blob.Store
 	// secret signs file download links.
-	secret []byte
-	log    *slog.Logger
-	hooks  *hooks
-	agents *agents
-	opts   Options
+	secret   []byte
+	log      *slog.Logger
+	hooks    *hooks
+	agents   *agents
+	previews *previews
+	opts     Options
 	// authLimit caps sign-in and sign-up attempts per client address.
 	authLimit *limiter
 }
@@ -52,6 +53,8 @@ type Options struct {
 	AuthPerMinute, AuthBurst int
 	// RunnerToken lets agent runners fetch tasks. Without it, AI agents are off.
 	RunnerToken string
+	// NoLinkPreviews keeps the server from opening links in messages.
+	NoLinkPreviews bool
 }
 
 const (
@@ -73,6 +76,7 @@ func New(s *store.Store, h *hub.Hub, blobs blob.Store, secret []byte, log *slog.
 	a := &API{store: s, hub: h, blobs: blobs, secret: secret, log: log, opts: opts,
 		authLimit: newLimiter(opts.AuthPerMinute, opts.AuthBurst), hooks: newHooks(s, log, opts.AllowPrivateWebhooks)}
 	a.agents = newAgents(a)
+	a.previews = newPreviews(a)
 	return a
 }
 
@@ -477,6 +481,7 @@ func (a *API) sendMessage(w http.ResponseWriter, r *http.Request) {
 	a.publish(members, "message.created", msg)
 	a.hooks.message(msg, currentUser(r).Bot)
 	a.agents.message(msg, currentUser(r).Bot)
+	a.previews.message(msg)
 	writeJSON(w, http.StatusCreated, msg)
 }
 

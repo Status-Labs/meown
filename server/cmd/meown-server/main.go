@@ -77,6 +77,7 @@ func run(log *slog.Logger) error {
 	mux := http.NewServeMux()
 	opts := api.Options{
 		AllowPrivateWebhooks: os.Getenv("MEOWN_WEBHOOK_ALLOW_PRIVATE") == "1",
+		NoLinkPreviews:       os.Getenv("MEOWN_LINK_PREVIEWS") == "0",
 		Signup:               env("MEOWN_SIGNUP", api.SignupOpen),
 		TrustProxy:           os.Getenv("MEOWN_TRUST_PROXY") == "1",
 		RunnerToken:          os.Getenv("MEOWN_RUNNER_TOKEN"),

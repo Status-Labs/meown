@@ -15,13 +15,14 @@ type MessageInfo struct {
 	AuthorID       int64
 	Deleted        bool
 	HasAttachments bool
+	Body           string
 }
 
 func (s *Store) MessageInfo(ctx context.Context, id int64) (MessageInfo, error) {
 	var mi MessageInfo
 	err := s.db.QueryRow(ctx, `SELECT conversation_id, author_id, deleted_at IS NOT NULL,
-			EXISTS (SELECT 1 FROM files WHERE message_id = $1)
-		FROM messages WHERE id = $1`, id).Scan(&mi.ConversationID, &mi.AuthorID, &mi.Deleted, &mi.HasAttachments)
+			EXISTS (SELECT 1 FROM files WHERE message_id = $1), body
+		FROM messages WHERE id = $1`, id).Scan(&mi.ConversationID, &mi.AuthorID, &mi.Deleted, &mi.HasAttachments, &mi.Body)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return mi, ErrNotFound
 	}
@@ -43,7 +44,8 @@ func (s *Store) EditMessage(ctx context.Context, id int64, body string) (Message
 	return s.Message(ctx, id)
 }
 
-// DeleteMessage clears a message's content and returns the blob keys of its files to delete.
+// DeleteMessage clears a message's content and returns the blob keys of its files and
+// preview to delete.
 // The row stays (marked deleted) so client_id retries and reply quotes stay consistent.
 func (s *Store) DeleteMessage(ctx context.Context, id int64) (keys []string, err error) {
 	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
@@ -66,6 +68,17 @@ func (s *Store) DeleteMessage(ctx context.Context, id int64) (keys []string, err
 			}
 			return nil
 		})
+		if err != nil {
+			return err
+		}
+		var image *string
+		err = tx.QueryRow(ctx, `DELETE FROM link_previews WHERE message_id = $1 RETURNING image_key`, id).Scan(&image)
+		if image != nil {
+			keys = append(keys, *image)
+		}
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
 		return err
 	})
 	return keys, err

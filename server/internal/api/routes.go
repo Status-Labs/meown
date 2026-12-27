@@ -94,6 +94,7 @@ func (a *API) routes() []route {
 			body: SendMessageRequest{}, resp: store.Message{}, status: 201, h: a.sendMessage},
 		{pattern: "PATCH /api/v1/messages/{id}", summary: "Edit your message", auth: authUser, body: EditMessageRequest{}, resp: store.Message{}, h: a.editMessage},
 		{pattern: "DELETE /api/v1/messages/{id}", summary: "Delete a message (yours, or any in a channel you own)", auth: authUser, status: 204, h: a.deleteMessage},
+		{pattern: "DELETE /api/v1/messages/{id}/preview", summary: "Remove the link preview from your message", auth: authUser, status: 204, h: a.deletePreview},
 		{pattern: "PUT /api/v1/messages/{id}/reactions/{emoji}", summary: "React to a message", auth: authUser, resp: store.Message{}, h: a.react(true)},
 		{pattern: "DELETE /api/v1/messages/{id}/reactions/{emoji}", summary: "Remove your reaction", auth: authUser, resp: store.Message{}, h: a.react(false)},
 		{pattern: "POST /api/v1/conversations/{id}/read", summary: "Mark read up to a message (syncs to your other devices)", auth: authUser, body: ReadRequest{}, resp: readState{}, h: a.markRead},

@@ -10,9 +10,9 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"meown/server/internal/preview"
 	"meown/server/internal/store"
 )
-
 
 // loadMessage finds a live message the user can see, writing a 404 otherwise.
 func (a *API) loadMessage(w http.ResponseWriter, r *http.Request) (int64, store.MessageInfo, bool) {
@@ -70,10 +70,20 @@ func (a *API) editMessage(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_body", "message must be 1-4000 characters, or have attachments")
 		return
 	}
+	newLink := preview.FirstLink(req.Body) != preview.FirstLink(mi.Body)
+	if newLink {
+		if err := a.dropPreview(r.Context(), id); err != nil {
+			a.internal(w, r, err)
+			return
+		}
+	}
 	m, err := a.store.EditMessage(r.Context(), id, req.Body)
 	if err != nil {
 		a.internal(w, r, err)
 		return
+	}
+	if newLink {
+		a.previews.message(m)
 	}
 	a.publishMessage(r.Context(), "message.updated", m)
 	a.signMessage(&m)
