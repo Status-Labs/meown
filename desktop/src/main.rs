@@ -11,6 +11,7 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, Tray
 use tauri::{AppHandle, Manager, State, WindowEvent};
 use tauri_plugin_deep_link::DeepLinkExt;
 use tauri_plugin_notification::NotificationExt;
+use tauri_plugin_updater::UpdaterExt;
 
 /// The invite code from the last meown://invite/<code> link, until the UI takes it.
 #[derive(Default)]
@@ -72,6 +73,26 @@ fn set_unread(app: AppHandle, tray: State<Tray>, count: u32) {
 #[tauri::command]
 fn quit(app: AppHandle) {
     app.exit(0);
+}
+
+/// The version of a newer release, if there is one. Being offline counts as none.
+#[tauri::command]
+async fn check_update(app: AppHandle) -> Option<String> {
+    if cfg!(debug_assertions) {
+        return None;
+    }
+    let update = app.updater().ok()?.check().await.ok()??;
+    Some(update.version)
+}
+
+/// Downloads the newest release, checks its signature, installs it and restarts. For a .deb, the
+/// system asks for the password.
+#[tauri::command]
+async fn install_update(app: AppHandle) -> Result<(), String> {
+    let update = app.updater().map_err(|e| e.to_string())?.check().await.map_err(|e| e.to_string())?;
+    let Some(update) = update else { return Ok(()) };
+    update.download_and_install(|_, _| {}, || {}).await.map_err(|e| e.to_string())?;
+    app.restart();
 }
 
 /// The app icon with a red dot in the top-right corner.
@@ -147,10 +168,11 @@ fn main() {
         .plugin(tauri_plugin_notification::init())
         // Opens links and downloads in the system browser.
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         // The desktop glue in the page: invite links, external links, Ctrl+Q, unread badge.
         .plugin(tauri::plugin::Builder::<tauri::Wry, ()>::new("meown").js_init_script(include_str!("desktop.js")).build())
         .manage(PendingInvite::default())
-        .invoke_handler(tauri::generate_handler![take_invite, set_unread, quit])
+        .invoke_handler(tauri::generate_handler![take_invite, set_unread, quit, check_update, install_update])
         .setup(|app| {
             let handle = app.handle().clone();
             // Installed packages register meown:// through their .desktop file; an AppImage

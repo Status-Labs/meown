@@ -418,12 +418,14 @@ fn ConversationView() -> impl IntoView {
         });
     };
 
-    // Switching conversations: jump to the bottom and focus the composer.
+    // Switching conversations: jump to the bottom and focus the composer, except on touch screens,
+    // where that would open the keyboard over the messages.
     Effect::new(move |_| {
         state.selected.track();
         at_bottom.set_value(true);
         scroll_to_bottom();
-        if let Some(i) = input_ref.get() {
+        let touch = window().match_media("(pointer: coarse)").ok().flatten().is_some_and(|m| m.matches());
+        if let Some(i) = input_ref.get().filter(|_| !touch) {
             let _ = i.focus();
         }
     });

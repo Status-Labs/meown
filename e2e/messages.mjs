@@ -4,6 +4,8 @@ import { URL, page, signup, send, step, finish, sfx, shot } from './lib.mjs';
 const a = await page('alice'), b = await page('bob'), c = await page('carol');
 const an = 'alice' + sfx, bn = 'bob' + sfx, cn = 'carol' + sfx;
 await signup(a, an);
+// Like Safari on iPhones, which has no notifications.
+await b.addInitScript(() => { delete window.Notification; });
 await signup(b, bn);
 await signup(c, cn);
 async function dm(p, who, text) {

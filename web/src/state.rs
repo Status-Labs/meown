@@ -283,7 +283,7 @@ impl AppState {
             let _ = s.set_item(SESSION_KEY, &serde_json::to_string(&session).unwrap_or_default());
         }
         self.session.set(Some(session));
-        if web_sys::Notification::permission() == web_sys::NotificationPermission::Default {
+        if can_notify() && web_sys::Notification::permission() == web_sys::NotificationPermission::Default {
             let _ = web_sys::Notification::request_permission();
         }
         self.start();
@@ -683,7 +683,7 @@ impl AppState {
         if focused() && self.selected.get_untracked() == Some(m.conversation_id) {
             return;
         }
-        if web_sys::Notification::permission() != web_sys::NotificationPermission::Granted {
+        if !can_notify() || web_sys::Notification::permission() != web_sys::NotificationPermission::Granted {
             return;
         }
         let author = self.convs.with_untracked(|cs| {
@@ -1301,6 +1301,11 @@ fn revoke(url: &Option<String>) {
     if let Some(p) = url {
         let _ = web_sys::Url::revoke_object_url(p);
     }
+}
+
+/// Safari on iPhones has no Notification at all, and touching it there would crash the app.
+fn can_notify() -> bool {
+    js_sys::Reflect::has(&window(), &"Notification".into()).unwrap_or(false)
 }
 
 /// True when the user is looking at the app.

@@ -1,7 +1,7 @@
 // The desktop glue (desktop/src/desktop.js) in the real UI, with the Tauri bridge stubbed:
 // the app runs in desktop mode (absolute server URL), and every shell call is recorded.
 import { readFileSync } from 'node:fs';
-import { URL, page, signup, send, step, finish, sfx } from './lib.mjs';
+import { URL, page, signup, send, step, finish, sfx, shot } from './lib.mjs';
 
 const glue = readFileSync(new globalThis.URL('../desktop/src/desktop.js', import.meta.url), 'utf8');
 const d = await page('desktop');
@@ -18,6 +18,8 @@ await d.addInitScript(({ server }) => {
     invoke: async (cmd, args) => {
       window.__calls.push([cmd, args]);
       if (cmd === 'take_invite') { const c = window.__invite; window.__invite = null; return c; }
+      if (cmd === 'check_update') return '0.1.99';
+      if (cmd === 'install_update') throw 'no network';
       return null;
     },
   };
@@ -90,6 +92,13 @@ await d.click('.modal button:text("Join workspace")');
 await d.waitForSelector(`.sidebar :text("Desk ${sfx}")`);
 if (new globalThis.URL(d.url()).pathname !== '/') throw new Error('URL not cleaned up: ' + d.url());
 step('meown://invite: the app reloads at /invite/<code> and offers to join');
+
+await d.waitForSelector('.desktop-update:has-text("Meown 0.1.99 is ready")');
+await shot(d, 'desktop-update');
+await d.click('.desktop-update button:text("Update")');
+await d.waitForSelector('.desktop-update:has-text("didn’t install") a[target=_blank]');
+if ((await calls('install_update')).length !== 1) throw new Error('install_update not called once');
+step('an update is offered; if it fails, there is a download link');
 
 await d.keyboard.press('Control+q');
 if (!(await calls('quit')).length) throw new Error('Ctrl+Q did not quit');

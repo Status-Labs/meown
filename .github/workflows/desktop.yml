@@ -1,0 +1,63 @@
+# Publishes the desktop app as a GitHub release. Installed apps look at the latest release for
+# updates (desktop/src/main.rs). Needs the secret TAURI_SIGNING_PRIVATE_KEY: apps only accept
+# updates signed with it, so if it's lost, everyone has to reinstall by hand.
+name: Desktop release
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: Commit on main to release
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: desktop-release
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      GH_TOKEN: ${{ github.token }}
+      COMMIT: ${{ inputs.commit }}
+      VERSION: 0.1.${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check out the commit, and see if the app changed since the last release
+        id: changed
+        run: |
+          [[ $COMMIT =~ ^[0-9a-f]{40}$ ]]
+          git merge-base --is-ancestor "$COMMIT" origin/main
+          git checkout -q --detach "$COMMIT"
+          last=$(gh release view --json tagName --jq .tagName 2>/dev/null || true)
+          if [[ $last == desktop-v* ]] && git diff --quiet "$last" HEAD -- web desktop; then
+            echo "No changes to the app since $last"
+          else
+            echo yes=1 >>"$GITHUB_OUTPUT"
+          fi
+      - if: steps.changed.outputs.yes
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libsoup-3.0-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev xdg-utils
+          rustup update stable --no-self-update && rustup target add wasm32-unknown-unknown
+      - if: steps.changed.outputs.yes
+        uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
+        with:
+          tool: trunk@0.22.2,tauri-cli@2.13.1
+      - if: steps.changed.outputs.yes
+        run: make web
+      - if: steps.changed.outputs.yes
+        name: Build and sign
+        working-directory: desktop
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
+        run: cargo tauri build --config "{\"version\":\"$VERSION\",\"bundle\":{\"createUpdaterArtifacts\":true}}"
+      - if: steps.changed.outputs.yes
+        name: Publish
+        run: scripts/desktop-release.sh "$VERSION" "$COMMIT"

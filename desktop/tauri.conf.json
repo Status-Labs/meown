@@ -40,6 +40,10 @@
     "category": "SocialNetworking"
   },
   "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEZBRDcxNzFDNkIyN0M2QzUKUldURnhpZHJIQmZYK3QzYUlXZEp6c256bXpQZmdxMEl3dUUrRVg0OU5PYXFTYit4MDkzUnlUSWQK",
+      "endpoints": ["https://github.com/Status-Labs/meown/releases/latest/download/latest.json"]
+    },
     "deep-link": {
       "desktop": {
         "schemes": [
