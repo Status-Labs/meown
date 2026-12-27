@@ -1,0 +1,28 @@
+# Agent images, one target each: opencode, claude, codex. Build with `make agent-images`.
+# Versions are pinned: an agent update is a change here, tested before it ships.
+FROM docker.io/library/golang:1.27-alpine AS bridge
+WORKDIR /src
+COPY go.mod go.sum ./
+COPY cmd/agent-bridge cmd/agent-bridge
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /agent-bridge ./cmd/agent-bridge
+
+# What agents need for everyday work.
+FROM docker.io/library/node:24-trixie-slim AS base
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates curl git jq python3 python3-venv ripgrep unzip \
+ && rm -rf /var/lib/apt/lists/*
+COPY --from=bridge /agent-bridge /usr/local/bin/agent-bridge
+WORKDIR /workspace
+ENTRYPOINT ["agent-bridge"]
+
+FROM base AS opencode
+RUN npm install -g --no-fund --no-audit @opencode/cli@2.6.7 && npm cache clean --force
+USER 1000:1000
+
+FROM base AS claude
+RUN npm install -g --no-fund --no-audit @agentclientprotocol/claude-agent-acp@0.119.2 && npm cache clean --force
+USER 1000:1000
+
+FROM base AS codex
+RUN npm install -g --no-fund --no-audit @agentclientprotocol/codex-acp@2.18.0 && npm cache clean --force
+USER 1000:1000

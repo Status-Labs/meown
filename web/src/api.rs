@@ -184,6 +184,29 @@ pub struct Member {
     pub role: String,
 }
 
+/// An AI agent: a bot that works on tasks people give it.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Agent {
+    pub id: i64,
+    pub username: String,
+    pub display_name: String,
+    #[serde(default)]
+    pub avatar: Option<String>,
+    pub agent: String,
+    pub provider: String,
+    pub model: String,
+    pub instructions: String,
+    pub time_limit_minutes: u32,
+    pub key_hint: String,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Agents {
+    /// False when the server isn't set up to run agents.
+    pub enabled: bool,
+    pub agents: Vec<Agent>,
+}
+
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct Invite {
     pub code: String,
@@ -512,6 +535,23 @@ pub async fn members(token: &str, ws: i64) -> Result<Vec<Member>, ApiError> {
 
 pub async fn remove_member(token: &str, ws: i64, user: i64) -> Result<(), ApiError> {
     send_empty(authed(Request::delete(&format!("{}/workspaces/{ws}/members/{user}", base())), token).build()).await
+}
+
+pub async fn agents(token: &str, ws: i64) -> Result<Agents, ApiError> {
+    send(authed(Request::get(&format!("{}/workspaces/{ws}/agents", base())), token).build()).await
+}
+
+/// Changes the agent `id`, or creates one.
+pub async fn save_agent(token: &str, ws: i64, id: Option<i64>, body: &serde_json::Value) -> Result<Agent, ApiError> {
+    let req = match id {
+        Some(id) => Request::put(&format!("{}/agents/{id}", base())),
+        None => Request::post(&format!("{}/workspaces/{ws}/agents", base())),
+    };
+    send(authed(req, token).json(body)).await
+}
+
+pub async fn delete_agent(token: &str, id: i64) -> Result<(), ApiError> {
+    send_empty(authed(Request::delete(&format!("{}/agents/{id}", base())), token).build()).await
 }
 
 pub async fn create_channel(token: &str, ws: i64, name: &str, private: bool) -> Result<Conversation, ApiError> {

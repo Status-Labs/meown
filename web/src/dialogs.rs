@@ -20,13 +20,15 @@ pub enum Dialog {
     Members(i64),
     /// Add people to a private channel.
     AddPeople(i64),
+    /// A workspace's AI agents.
+    Agents(i64),
     /// Your name and photo.
     Profile,
     /// Search message text (with an initial query).
     Search(String),
 }
 
-fn close(state: AppState) {
+pub fn close(state: AppState) {
     state.dialog.set(None);
 }
 
@@ -59,6 +61,7 @@ pub fn Dialogs() -> impl IntoView {
             Dialog::Invite(ws) => view! { <InviteDialog ws/> }.into_any(),
             Dialog::Members(ws) => view! { <Members ws/> }.into_any(),
             Dialog::AddPeople(conv) => view! { <AddPeople conv/> }.into_any(),
+            Dialog::Agents(ws) => view! { <crate::agents::Agents ws/> }.into_any(),
             Dialog::Profile => view! { <Profile/> }.into_any(),
             Dialog::Search(q) => view! { <Search initial=q/> }.into_any(),
         })
@@ -66,7 +69,7 @@ pub fn Dialogs() -> impl IntoView {
 }
 
 #[component]
-fn Modal(#[prop(into)] title: String, children: Children) -> impl IntoView {
+pub fn Modal(#[prop(into)] title: String, children: Children) -> impl IntoView {
     let state = expect_context::<AppState>();
     view! {
         <div class="overlay" on:click=move |_| close(state)>
@@ -90,7 +93,7 @@ fn autofocus(r: NodeRef<html::Input>) {
     });
 }
 
-fn show_err(state: AppState, err: RwSignal<Option<String>>, e: ApiError) {
+pub fn show_err(state: AppState, err: RwSignal<Option<String>>, e: ApiError) {
     if matches!(e, ApiError::Unauthorized) {
         close(state);
         state.sign_out();
@@ -504,7 +507,7 @@ fn AddPeople(conv: i64) -> impl IntoView {
 }
 
 #[component]
-fn ErrorLine(err: RwSignal<Option<String>>) -> impl IntoView {
+pub fn ErrorLine(err: RwSignal<Option<String>>) -> impl IntoView {
     move || err.get().map(|e| view! { <p class="error">{e}</p> })
 }
 

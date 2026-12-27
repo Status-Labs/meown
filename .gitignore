@@ -4,6 +4,8 @@ web/target/
 node_modules/
 server/data/
 bin/
+tasks/
+agents/.gvisor/
 __pycache__/
 result
 result-*

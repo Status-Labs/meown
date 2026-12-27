@@ -35,6 +35,33 @@
           meta = { mainProgram = "meown-server"; license = pkgs.lib.licenses.agpl3Only; };
         };
 
+        # The AI agent runner, and the gVisor it's tested with (also in scripts/agent-gvisor.sh).
+        meown-runner = pkgs.buildGoModule.override { go = goFor pkgs; } {
+          pname = "meown-runner";
+          inherit version;
+          src = ./agents;
+          vendorHash = "sha256-WrXjh0dQSeuQjwYHzFYscelDUE1SxrQRq+GXFNROtd0=";
+          subPackages = [ "cmd/meown-runner" ];
+          ldflags = [ "-s" "-w" ];
+          meta = { mainProgram = "meown-runner"; license = pkgs.lib.licenses.agpl3Only; };
+        };
+        gvisor = pkgs.stdenvNoCC.mkDerivation rec {
+          pname = "gvisor";
+          version = "20261221";
+          src = pkgs.fetchurl {
+            url = "https://storage.googleapis.com/gvisor/releases/release/${version}/${pkgs.stdenv.hostPlatform.uname.processor}/gvisor.tar.zstd";
+            sha512 = {
+              x86_64-linux = "d0c91b4fc45192c864f18097fbe455f475c7841c361fa1509686769693525e5eb4f3d30e1ddebc2fa3bd49aca3b9ef954c2459c108c12a290df95ba237db116f";
+              aarch64-linux = "1712f1847819f1d8c921110570d8b444f6e1e87f50637d16156eb925220f31929b14e5fd7664878c493e9a8d351e65b7d3708052d343d14ab1c05f5c5d987fea";
+            }.${pkgs.stdenv.hostPlatform.system};
+          };
+          nativeBuildInputs = [ pkgs.zstd ];
+          sourceRoot = ".";
+          dontFixup = true; # static binaries
+          installPhase = "mkdir -p $out/bin && cp -r runsc gvisor-bin containerd-shim-runsc-v1 $out/bin/ && chmod -R a+rX $out/bin";
+          meta.license = pkgs.lib.licenses.asl20;
+        };
+
         # The web client: static files, with precompressed .gz copies.
         meown-web = pkgs.rustPlatform.buildRustPackage {
           pname = "meown-web";
@@ -58,6 +85,7 @@
       });
 
       nixosModules.meown = import ./nix/module.nix self;
+      nixosModules.runner = import ./nix/runner-module.nix self;
       nixosModules.default = self.nixosModules.meown;
 
       # `nix flake check`: a VM test of a whole Meown server.

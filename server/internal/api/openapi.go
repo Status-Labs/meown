@@ -76,6 +76,8 @@ func (a *API) Spec() map[string]any {
 			op["security"] = []any{}
 		case authSession:
 			op["description"] = "Requires a session token (from login), not an API token."
+		case authRunner:
+			op["description"] = "For agent runners: requires the server's runner token (MEOWN_RUNNER_TOKEN)."
 		}
 		if paths[path] == nil {
 			paths[path] = map[string]any{}
