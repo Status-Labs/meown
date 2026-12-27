@@ -496,9 +496,47 @@ fn ConversationView() -> impl IntoView {
             vec![]
         })
     };
+    // The "@na" being typed, for the people picker: the draft before the @, and what follows it.
+    let mention = RwSignal::new(None::<(String, String)>);
+    let picked = RwSignal::new(0usize);
+    let matching_people = move || {
+        let Some((_, q)) = mention.get() else { return vec![] };
+        let q = q.to_lowercase();
+        let me = state.me();
+        let mut list: Vec<User> = vec![];
+        let members = conv().map(|c| c.members).unwrap_or_default();
+        // Usernames first, then any word of a display name.
+        for by_name in [false, true] {
+            for u in &members {
+                let username = u.username.starts_with(&q);
+                let hit = if by_name { !username && u.display_name.to_lowercase().split(' ').any(|w| w.starts_with(&q)) } else { username };
+                if hit && u.id != me && list.len() < 6 {
+                    list.push(u.clone());
+                }
+            }
+        }
+        if list.len() == 1 && list[0].username == q {
+            list.clear(); // typed in full: Enter should send
+        }
+        list
+    };
+    let pick_person = move |username: &str| {
+        let (Some((before, q)), Some(t)) = (mention.get_untracked(), input_ref.get_untracked()) else { return };
+        let old = t.value();
+        let rest = old.get(before.len() + 1 + q.len()..).unwrap_or_default();
+        let start = format!("{before}@{username} ");
+        let caret = start.encode_utf16().count() as u32;
+        let v = start + rest.strip_prefix(' ').unwrap_or(rest);
+        t.set_value(&v);
+        let _ = t.set_selection_range(caret, caret);
+        let _ = t.focus();
+        mention.set(None);
+        set_draft(v);
+    };
     // Enter while files are still uploading queues the send until they finish.
     let queued = RwSignal::new(false);
     let submit = move || {
+        mention.set(None);
         let id = conv_id();
         let body = draft().trim().to_string();
         if body.is_empty() && !state.has_uploads(id) && !untrack(|| state.uploading(id)) {
@@ -529,6 +567,7 @@ fn ConversationView() -> impl IntoView {
     Effect::new(move |_| {
         state.selected.track();
         queued.set(false);
+        mention.set(None);
     });
 
     let file_ref = NodeRef::<html::Input>::new();
@@ -661,6 +700,27 @@ fn ConversationView() -> impl IntoView {
                         </div>
                     })
                 }}
+                {move || {
+                    let list = matching_people();
+                    (!list.is_empty()).then(|| view! {
+                        <div class="cmd-list people-list" role="listbox" aria-label="People to mention">
+                            {list.into_iter().enumerate().map(|(i, u)| {
+                                let (username, bot) = (u.username.clone(), u.bot);
+                                view! {
+                                    <button type="button" role="option" class:on=move || picked.get() == i
+                                        aria-selected=move || (picked.get() == i).to_string()
+                                        on:mousedown=|e| e.prevent_default() // keep the focus in the message
+                                        on:click=move |_| pick_person(&username)>
+                                        <Avatar user=u.clone() small=true/>
+                                        <b>"@"{u.username}</b>
+                                        <span class="muted">{u.display_name}</span>
+                                        {bot.then(|| view! { <span class="bot-tag">"BOT"</span> })}
+                                    </button>
+                                }
+                            }).collect_view()}
+                        </div>
+                    })
+                }}
                 <div class="composer-row">
                 <button type="button" class="icon attach i-attach" title="Attach files"
                     on:click=move |_| if let Some(f) = file_ref.get() { f.click() }></button>
@@ -691,10 +751,32 @@ fn ConversationView() -> impl IntoView {
                         } else if !v.trim().is_empty() {
                             state.send_typing(conv_id());
                         }
+                        let caret = input_ref.get_untracked().and_then(|t| t.selection_start().ok().flatten());
+                        mention.set(caret.and_then(|c| mention_at(&v, c as usize)));
+                        picked.set(0);
                         set_draft(v);
                         autosize();
                     }
+                    on:click=move |_| mention.set(None)
                     on:keydown=move |e: ev::KeyboardEvent| {
+                        let people = untrack(matching_people);
+                        if !people.is_empty() && !e.is_composing() && !e.shift_key() {
+                            let (n, i) = (people.len(), picked.get_untracked());
+                            let handled = match e.key().as_str() {
+                                "ArrowDown" => { picked.set((i + 1) % n); true }
+                                "ArrowUp" => { picked.set((i + n - 1) % n); true }
+                                "Enter" | "Tab" => { pick_person(&people[i.min(n - 1)].username); true }
+                                "Escape" => { mention.set(None); true }
+                                // The caret is leaving the name.
+                                "ArrowLeft" | "ArrowRight" | "Home" | "End" => { mention.set(None); false }
+                                _ => false,
+                            };
+                            if handled {
+                                e.prevent_default();
+                                e.stop_propagation();
+                                return;
+                            }
+                        }
                         if e.key() == "Tab" && !e.shift_key() {
                             if let Some(c) = matching_commands().into_iter().next() {
                                 e.prevent_default();
@@ -725,6 +807,16 @@ fn ConversationView() -> impl IntoView {
             </form>
         </section>
     }
+}
+
+/// The "@name" that ends at the caret (counted in UTF-16, as browsers do): the text before the @,
+/// and the name so far. The @ can't follow a letter or digit, so email addresses don't count.
+fn mention_at(text: &str, caret: usize) -> Option<(String, String)> {
+    let units: Vec<u16> = text.encode_utf16().take(caret).collect();
+    let typed = String::from_utf16(&units).ok()?;
+    let (before, name) = typed.rsplit_once('@')?;
+    let part = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    (name.chars().all(|c| part(c) || !c.is_ascii()) && !before.ends_with(part)).then(|| (before.into(), name.into()))
 }
 
 /// Quick reactions offered on hover. A full picker would cost bundle size for little gain.

@@ -47,7 +47,23 @@ await a.waitForSelector('.modal button:text("New agent")');
 await a.click('.modal button[title=Close]');
 step('changed it, keeping its key');
 
-await send(a, `@${agent} count the files`);
+const box = '.composer textarea';
+await a.type(box, 'mail me@hel');
+if (await a.locator('.people-list').count()) throw new Error('an email address opened the people picker');
+await a.fill(box, '');
+await a.type(box, '👋 hey @hel');
+await a.waitForSelector(`.people-list button.on:has-text("@${agent}")`);
+await shot(a, 'mention-picker');
+await a.keyboard.press('Escape');
+await a.waitForSelector('.people-list', { state: 'detached' });
+await a.type(box, 'p');
+await a.waitForSelector('.people-list');
+await a.keyboard.press('Enter');
+await a.keyboard.type('count the files');
+if (await a.inputValue(box) !== `👋 hey @${agent} count the files`) throw new Error('wrong draft: ' + await a.inputValue(box));
+step('typing @hel suggests the agent; Escape closes, Enter completes');
+
+await a.keyboard.press('Enter');
 await a.waitForSelector('.msg:has-text("Waiting to start")');
 const task = await runner('/claim');
 if (task.api_key !== 'sk-or-test-0123456789wxyz' || task.time_limit_minutes !== 480) throw new Error('wrong task: ' + JSON.stringify(task));
