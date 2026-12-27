@@ -254,18 +254,27 @@ func (a *API) keyCipher() cipher.AEAD {
 
 // sealKey encrypts an API key. It only opens for the same bot.
 func (a *API) sealKey(botID int64, key string) []byte {
-	c := a.keyCipher()
-	nonce := make([]byte, c.NonceSize())
-	_, _ = rand.Read(nonce)
-	return c.Seal(nonce, nonce, []byte(key), []byte(strconv.FormatInt(botID, 10)))
+	return a.seal(strconv.FormatInt(botID, 10), key)
 }
 
 func (a *API) openKey(botID int64, sealed []byte) (string, error) {
+	return a.unseal(strconv.FormatInt(botID, 10), sealed)
+}
+
+// seal encrypts a secret. It only opens for the same owner.
+func (a *API) seal(owner, key string) []byte {
+	c := a.keyCipher()
+	nonce := make([]byte, c.NonceSize())
+	_, _ = rand.Read(nonce)
+	return c.Seal(nonce, nonce, []byte(key), []byte(owner))
+}
+
+func (a *API) unseal(owner string, sealed []byte) (string, error) {
 	c := a.keyCipher()
 	if len(sealed) < c.NonceSize() {
 		return "", errors.New("sealed key too short")
 	}
-	b, err := c.Open(nil, sealed[:c.NonceSize()], sealed[c.NonceSize():], []byte(strconv.FormatInt(botID, 10)))
+	b, err := c.Open(nil, sealed[:c.NonceSize()], sealed[c.NonceSize():], []byte(owner))
 	return string(b), err
 }
 
@@ -278,6 +287,8 @@ type AgentRequest struct {
 	DisplayName string `json:"display_name,omitempty"`
 	store.AgentConfig
 	APIKey string `json:"api_key,omitempty"`
+	// Connections replaces the apps the agent can use; leave it out to keep them.
+	Connections *[]ConnectionRequest `json:"connections,omitempty"`
 }
 
 type agentList struct {
@@ -345,6 +356,12 @@ func (a *API) listAgents(w http.ResponseWriter, r *http.Request) {
 			a.internal(w, r, err)
 			return
 		}
+	} else {
+		for _, ag := range list {
+			for i, c := range ag.Connections {
+				ag.Connections[i] = store.Connection{Name: c.Name}
+			}
+		}
 	}
 	writeJSON(w, http.StatusOK, res)
 }
@@ -381,8 +398,18 @@ func (a *API) createAgent(w http.ResponseWriter, r *http.Request) {
 	if name == "" {
 		name = req.Username
 	}
+	conns, ok := a.checkConnections(w, r, req.Connections, nil)
+	if !ok {
+		return
+	}
 	ag, err := a.store.CreateAgent(r.Context(), id, currentUser(r).ID, req.Username, name, newToken(), req.AgentConfig, keyHint(req.APIKey),
-		func(botID int64) []byte { return a.sealKey(botID, req.APIKey) })
+		func(botID int64) ([]byte, []store.Connection) {
+			key := a.sealKey(botID, req.APIKey)
+			if conns == nil {
+				return key, nil
+			}
+			return key, conns(botID)
+		})
 	if errors.Is(err, store.ErrConflict) {
 		writeError(w, http.StatusConflict, "username_taken", "that username is taken")
 		return
@@ -423,11 +450,19 @@ func (a *API) updateAgent(w http.ResponseWriter, r *http.Request) {
 	if name == "" {
 		name = old.DisplayName
 	}
+	seal, ok := a.checkConnections(w, r, req.Connections, old.Connections)
+	if !ok {
+		return
+	}
+	var conns []store.Connection
+	if seal != nil {
+		conns = seal(bot.ID)
+	}
 	var sealed []byte
 	if req.APIKey != "" {
 		sealed = a.sealKey(bot.ID, req.APIKey)
 	}
-	ag, err := a.store.UpdateAgent(r.Context(), bot.ID, name, req.AgentConfig, sealed, keyHint(req.APIKey))
+	ag, err := a.store.UpdateAgent(r.Context(), bot.ID, name, req.AgentConfig, sealed, keyHint(req.APIKey), conns)
 	if err != nil {
 		a.internal(w, r, err)
 		return
@@ -479,6 +514,8 @@ type runnerTask struct {
 	// Context is the conversation just before the task.
 	Context string             `json:"context"`
 	Inputs  []store.AgentInput `json:"inputs"`
+	// Connections are the apps it can use, with their tokens.
+	Connections []runnerConnection `json:"connections"`
 }
 
 type syncResponse struct {
@@ -560,6 +597,11 @@ func (a *API) startTask(w http.ResponseWriter, r *http.Request, runner string, t
 		fail(err, oops)
 		return
 	}
+	conns, err := a.openConnections(t.BotID, ag.Connections)
+	if err != nil {
+		fail(err, "Couldn't start: a connection's token can't be read. A workspace owner needs to enter it again.")
+		return
+	}
 	inputs, err := a.store.AgentInputs(ctx, t.ID, 0)
 	if err != nil {
 		fail(err, oops)
@@ -576,7 +618,7 @@ func (a *API) startTask(w http.ResponseWriter, r *http.Request, runner string, t
 	}
 	a.agents.status(ctx, t, "Starting…")
 	writeJSON(w, http.StatusOK, runnerTask{ID: t.ID, BotID: t.BotID, ConversationID: t.ConversationID, AgentConfig: ag.AgentConfig,
-		Username: ag.Username, APIKey: key, Context: before, Inputs: inputs})
+		Username: ag.Username, APIKey: key, Context: before, Inputs: inputs, Connections: conns})
 }
 
 // agentContext is the conversation leading up to a message, oldest first.
@@ -590,7 +632,7 @@ func (a *API) agentContext(ctx context.Context, t store.AgentTask, before int64)
 		return "", err
 	}
 	names := map[int64]string{}
-	for _, u := range conv.Members {
+	for _, u := range slices.Concat(conv.Members, conv.FormerMembers) {
 		names[u.ID] = u.Username
 	}
 	var lines []string

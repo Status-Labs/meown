@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -24,6 +25,31 @@ type Agent struct {
 	WorkspaceID int64 `json:"workspace_id"`
 	// KeyHint is the end of the API key, to tell keys apart.
 	KeyHint string `json:"key_hint"`
+	// Connections are other apps it can use. Only owners see their addresses.
+	Connections []Connection `json:"connections"`
+}
+
+// Connection is an app an agent can use through its MCP server.
+type Connection struct {
+	Name      string `json:"name"`
+	URL       string `json:"url,omitempty"`
+	TokenHint string `json:"token_hint,omitempty"`
+	Sealed    []byte `json:"-"` // the encrypted token; empty if it needs none
+}
+
+// storedConnection is a connection in the database, with its token.
+type storedConnection struct {
+	Connection
+	Sealed []byte `json:"sealed"`
+}
+
+func connectionsJSON(list []Connection) []byte {
+	out := make([]storedConnection, len(list))
+	for i, c := range list {
+		out[i] = storedConnection{c, c.Sealed}
+	}
+	b, _ := json.Marshal(out)
+	return b
 }
 
 // Task states.
@@ -53,27 +79,39 @@ type AgentInput struct {
 	Text      string `json:"text"`
 }
 
-const agentCols = userCols + `, b.workspace_id, a.agent, a.provider, a.model, a.instructions, a.time_limit_minutes, a.key_hint`
+const agentCols = userCols + `, b.workspace_id, a.agent, a.provider, a.model, a.instructions, a.time_limit_minutes, a.key_hint, a.connections`
 
 const agentFrom = ` FROM agents a JOIN bots b ON b.user_id = a.bot_id JOIN users u ON u.id = a.bot_id `
 
 func scanAgent(r pgx.Row, extra ...any) (Agent, error) {
 	var a Agent
+	var conns []byte
 	var err error
-	a.User, err = scanUser(r, append([]any{&a.WorkspaceID, &a.Agent, &a.Provider, &a.Model, &a.Instructions, &a.TimeLimitMinutes, &a.KeyHint}, extra...)...)
+	a.User, err = scanUser(r, append([]any{&a.WorkspaceID, &a.Agent, &a.Provider, &a.Model, &a.Instructions, &a.TimeLimitMinutes, &a.KeyHint, &conns}, extra...)...)
+	if err != nil {
+		return a, err
+	}
+	var stored []storedConnection
+	err = json.Unmarshal(conns, &stored)
+	a.Connections = make([]Connection, len(stored))
+	for i, c := range stored {
+		a.Connections[i] = c.Connection
+		a.Connections[i].Sealed = c.Sealed
+	}
 	return a, err
 }
 
-// CreateAgent makes a bot with an agent's configuration. seal encrypts the API key for the new
-// bot's id. Returns ErrConflict if the username is taken.
-func (s *Store) CreateAgent(ctx context.Context, wsID, createdBy int64, username, displayName, webhookSecret string, c AgentConfig, keyHint string, seal func(botID int64) []byte) (Agent, error) {
+// CreateAgent makes a bot with an agent's configuration. seal encrypts the API key and the
+// connections' tokens for the new bot's id. Returns ErrConflict if the username is taken.
+func (s *Store) CreateAgent(ctx context.Context, wsID, createdBy int64, username, displayName, webhookSecret string, c AgentConfig, keyHint string, seal func(botID int64) ([]byte, []Connection)) (Agent, error) {
 	var id int64
 	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) (err error) {
 		if id, err = createBot(ctx, tx, wsID, createdBy, username, displayName, nil, webhookSecret, nil); err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, `INSERT INTO agents (bot_id, agent, provider, model, instructions, time_limit_minutes, api_key, key_hint)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`, id, c.Agent, c.Provider, c.Model, c.Instructions, c.TimeLimitMinutes, seal(id), keyHint)
+		key, conns := seal(id)
+		_, err = tx.Exec(ctx, `INSERT INTO agents (bot_id, agent, provider, model, instructions, time_limit_minutes, api_key, key_hint, connections)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`, id, c.Agent, c.Provider, c.Model, c.Instructions, c.TimeLimitMinutes, key, keyHint, connectionsJSON(conns))
 		return err
 	})
 	if err != nil {
@@ -122,8 +160,8 @@ func (s *Store) RemovedAgents(ctx context.Context, wsID int64) ([]RemovedAgent, 
 	})
 }
 
-// UpdateAgent replaces the agent's name and configuration, and its API key if one is given.
-func (s *Store) UpdateAgent(ctx context.Context, id int64, displayName string, c AgentConfig, sealedKey []byte, keyHint string) (Agent, error) {
+// UpdateAgent replaces the agent's name and configuration, and its API key and connections if given.
+func (s *Store) UpdateAgent(ctx context.Context, id int64, displayName string, c AgentConfig, sealedKey []byte, keyHint string, conns []Connection) (Agent, error) {
 	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `UPDATE users SET display_name = $2 WHERE id = $1`, id, displayName); err != nil {
 			return err
@@ -131,6 +169,11 @@ func (s *Store) UpdateAgent(ctx context.Context, id int64, displayName string, c
 		if _, err := tx.Exec(ctx, `UPDATE agents SET agent = $2, provider = $3, model = $4, instructions = $5, time_limit_minutes = $6
 			WHERE bot_id = $1`, id, c.Agent, c.Provider, c.Model, c.Instructions, c.TimeLimitMinutes); err != nil {
 			return err
+		}
+		if conns != nil {
+			if _, err := tx.Exec(ctx, `UPDATE agents SET connections = $2 WHERE bot_id = $1`, id, connectionsJSON(conns)); err != nil {
+				return err
+			}
 		}
 		if sealedKey == nil {
 			return nil

@@ -24,8 +24,17 @@ conversation, and keeps its files there for the next task. With a task, it gets 
 and its own notes: each agent keeps a `notes.md` in each conversation with what it wants to remember.
 Ask it what's in its notes, or to change them. Everyone in the conversation shares them.
 
-Meown keeps the API key encrypted, with a key made from `MEOWN_SECRET`, and never shows it again. If
-that secret changes, owners have to enter their API keys again.
+### Connecting other apps
+An agent can use any app that has an MCP server (Streamable HTTP) and takes a token, such as
+[Shyup](https://github.com/Status-Labs/shyup). In the agent's settings, choose **Connect an app** and enter
+a name, the app's MCP address (often ending in `/mcp`) and a token. Meown tries it when you save.
+
+Everyone who can give the agent tasks can use the app through it, so give each agent its own token
+with as few rights as possible. Like the API key, the token is added outside the container, so the
+agent never sees it. Apps that need a browser sign-in (OAuth) aren't supported yet.
+
+Meown keeps the API key and the apps' tokens encrypted, with a key made from `MEOWN_SECRET`, and never shows them again. If
+that secret changes, owners have to enter them again.
 
 ## Run it
 Needs Go and rootless Podman. Give the server and the runner the same token:
@@ -76,6 +85,7 @@ Without a key: run `go run ./cmd/fake-model` here, then see its comment for how 
 meown-runner -- stdin/stdout (ACP) --> container: agent-bridge > the agent
      +-- gateway <---- unix socket ----------+
              +-- /model/...  > the model provider, adding the API key
+             +-- /mcp/<name> > a connected app, adding its token
              +-- web proxy   > public addresses only, ports 80 and 443
 ```
 

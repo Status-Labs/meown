@@ -5,6 +5,7 @@
 //	RUN: <command>   calls the agent's shell tool, then answers "RESULT: <output>"
 //	STEPS: <n>       runs n shell commands of 50 seconds, one at a time, then answers "DONE: <n> steps"
 //	SLOW: <n>        writes a word a second for n seconds
+//	TOOL: <text>     calls the add_task tool of a connected app (see App), then answers "RESULT: <output>"
 //	NOTES: ?         answers with the first line of the notes it was given
 //	anything else    answers "ECHO: <text>"
 package fakemodel
@@ -32,6 +33,7 @@ type Server struct {
 
 type tool struct {
 	name   string
+	space  string // the namespace it's in, for Codex
 	schema map[string]any
 }
 
@@ -42,7 +44,7 @@ type reply struct {
 	args string
 }
 
-var directive = regexp.MustCompile(`(RUN|STEPS|SLOW|SAY|NOTES): ([^\n<"]+)`)
+var directive = regexp.MustCompile(`(RUN|TOOL|STEPS|SLOW|SAY|NOTES): ([^\n<"]+)`)
 
 var notes = regexp.MustCompile(`Your notes from earlier tasks[^\n]*\n([^\n]+)`)
 
@@ -97,6 +99,12 @@ func plan(history, tools any) reply {
 			steps++
 			continue
 		}
+		if m["type"] == "tool_search_output" {
+			found, _ := m["tools"].([]any)
+			offered, _ := tools.([]any)
+			tools = append(append([]any{}, offered...), found...)
+			continue
+		}
 		if m["role"] != "user" {
 			continue
 		}
@@ -118,6 +126,16 @@ func plan(history, tools any) reply {
 			return reply{tool: t, args: shellArgs(t, arg)}
 		}
 		return reply{text: "no shell tool"}
+	case "TOOL":
+		if result != "" {
+			return reply{text: "RESULT: " + result}
+		}
+		if t := appTool(tools); t != nil {
+			b, _ := json.Marshal(obj{"title": arg})
+			return reply{tool: t, args: string(b)}
+		}
+		b, _ := json.Marshal(tools)
+		return reply{text: "no add_task tool in " + string(b)}
 	case "STEPS":
 		if t := shell(tools); t != nil && strconv.Itoa(steps) != arg {
 			return reply{tool: t, args: shellArgs(t, fmt.Sprintf("sleep 50; echo step-%d | tee -a steps.txt", steps+1))}
@@ -176,7 +194,33 @@ func shell(v any) *tool {
 			if schema == nil {
 				schema, _ = m["input_schema"].(map[string]any)
 			}
-			return &tool{name, schema}
+			return &tool{name: name, schema: schema}
+		}
+	}
+	return nil
+}
+
+func appTool(v any) *tool {
+	list, _ := v.([]any)
+	for _, it := range list {
+		m, _ := it.(map[string]any)
+		if f, ok := m["function"].(map[string]any); ok {
+			m = f
+		}
+		name, _ := m["name"].(string)
+		if strings.HasSuffix(name, "add_task") {
+			return &tool{name: name}
+		}
+		if m["type"] == "namespace" {
+			if t := appTool(m["tools"]); t != nil {
+				t.space = name
+				return t
+			}
+		}
+	}
+	for _, it := range list { // Codex has its model look for apps' tools first
+		if m, _ := it.(map[string]any); m["type"] == "tool_search" {
+			return &tool{name: "tool_search"}
 		}
 	}
 	return nil
@@ -273,8 +317,14 @@ func responses(s *stream, req obj, p reply) {
 	send := func(v obj) { v["sequence_number"] = n; n++; s.send(v["type"].(string), v) }
 	send(obj{"type": "response.created", "response": base("in_progress", []any{})})
 	var item obj
-	if p.tool != nil {
+	if p.tool != nil && p.tool.name == "tool_search" {
+		item = obj{"type": "tool_search_call", "id": id("ts"), "call_id": id("call"), "execution": "client", "status": "completed", "arguments": obj{"query": "add_task"}}
+		send(obj{"type": "response.output_item.added", "output_index": 0, "item": item})
+	} else if p.tool != nil {
 		item = obj{"type": "function_call", "id": id("fc"), "call_id": id("call"), "name": p.tool.name, "arguments": p.args, "status": "completed"}
+		if p.tool.space != "" {
+			item["namespace"] = p.tool.space
+		}
 		send(obj{"type": "response.output_item.added", "output_index": 0, "item": obj{"type": "function_call", "id": item["id"], "call_id": item["call_id"], "name": p.tool.name, "arguments": "", "status": "in_progress"}})
 		send(obj{"type": "response.function_call_arguments.delta", "output_index": 0, "item_id": item["id"], "delta": p.args})
 		send(obj{"type": "response.function_call_arguments.done", "output_index": 0, "item_id": item["id"], "arguments": p.args})

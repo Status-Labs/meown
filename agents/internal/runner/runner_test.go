@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"meown/agents/internal/fakemodel"
+	"meown/agents/internal/gateway"
 )
 
 func TestStartRefusesBadConfig(t *testing.T) {
@@ -63,6 +64,9 @@ func TestAgents(t *testing.T) {
 			model := &fakemodel.Server{Key: key}
 			up := httptest.NewServer(model)
 			t.Cleanup(up.Close)
+			app := &fakemodel.App{Token: "sk-real-key-of-the-app"}
+			appSrv := httptest.NewServer(app)
+			t.Cleanup(appSrv.Close)
 
 			var mu sync.Mutex
 			var said strings.Builder
@@ -70,6 +74,7 @@ func TestAgents(t *testing.T) {
 			base := up.URL + map[string]string{"openrouter": "/api/v1", "openai": "/v1"}[tc.provider]
 			dir := t.TempDir()
 			task, err := Start(t.Context(), Config{Agent: tc.agent, Provider: tc.provider, Model: tc.model, Key: key, Dir: dir,
+				Connections:  []gateway.Connection{{Name: "tasks", URL: appSrv.URL + "/mcp", Token: app.Token}},
 				Instructions: "INSTRUCTIONS-MARKER", BaseURL: base, Runtime: os.Getenv("MEOWN_AGENT_RUNTIME"),
 				OnEvent: func(e Event) {
 					mu.Lock()
@@ -112,6 +117,11 @@ func TestAgents(t *testing.T) {
 			}
 			if tools == 0 {
 				t.Error("no progress events for the tool call")
+			}
+
+			// Another app, through its MCP server.
+			if _, got = ask("TOOL: fix the login page"); !strings.Contains(got, "added TSK-1 fix the login page") || strings.Join(app.Added(), "|") != "fix the login page" {
+				t.Errorf("connected app: %q, added %q", got, app.Added())
 			}
 
 			// A follow-up, looking for ways out: no key, no network but the gateway, no runner files.

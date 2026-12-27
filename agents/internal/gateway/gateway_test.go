@@ -10,13 +10,13 @@ import (
 	"testing"
 )
 
-func start(t *testing.T, provider string, upstream http.HandlerFunc) *httptest.Server {
+func start(t *testing.T, provider string, upstream http.HandlerFunc, conns ...Connection) *httptest.Server {
 	t.Helper()
 	up := httptest.NewServer(upstream)
 	t.Cleanup(up.Close)
 	p := Providers[provider]
 	p.Base = up.URL + strings.TrimPrefix(p.Base, "https://"+mustHost(p.Base))
-	g, err := New(p, "real-key", slog.New(slog.DiscardHandler))
+	g, err := New(p, "real-key", conns, true, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,5 +91,48 @@ func TestWebProxyRefusesPrivateAddresses(t *testing.T) {
 		if _, err := c.Get(target); err == nil || !strings.Contains(err.Error(), "Forbidden") {
 			t.Errorf("%s: %v", target, err)
 		}
+	}
+}
+
+func TestConnections(t *testing.T) {
+	var got *http.Request
+	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { got = r }))
+	defer app.Close()
+	s := start(t, "openai", func(http.ResponseWriter, *http.Request) {}, Connection{"tasks", app.URL + "/api/mcp?team=1", "real-token"}, Connection{"open", app.URL + "/mcp", ""})
+	call := func(path string) int {
+		got = nil
+		req, _ := http.NewRequest("POST", s.URL, strings.NewReader("{}"))
+		req.URL.Opaque = path
+		req.Header.Set("Authorization", "Bearer from-the-agent")
+		req.Header.Set("Mcp-Session-Id", "s1")
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.StatusCode
+	}
+	if s := call("/mcp/tasks?team=2"); s != 200 || got.URL.String() != "/api/mcp?team=1" || got.Header.Get("Authorization") != "Bearer real-token" || got.Header.Get("Mcp-Session-Id") != "s1" {
+		t.Errorf("tasks: %d %+v", s, got)
+	}
+	if s := call("/mcp/open"); s != 200 || got.Header.Get("Authorization") != "" {
+		t.Errorf("open: %d %+v", s, got)
+	}
+	for _, path := range []string{"/mcp/", "/mcp/other", "/mcp/tasks/admin", "/mcp/tasks/../../admin", "/mcp/tasks%2f..%2fadmin"} {
+		if s := call(path); s != 404 || got != nil {
+			t.Errorf("%s: %d, reached the app: %v", path, s, got != nil)
+		}
+	}
+	// For real tasks, connections can't lead into the runner's own network.
+	g, err := New(Providers["openai"], "k", []Connection{{"local", "https://127.0.0.1/mcp", "t"}}, false, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	g.ServeHTTP(w, httptest.NewRequest("POST", "/mcp/local", strings.NewReader("{}")))
+	if w.Code != http.StatusForbidden {
+		t.Errorf("private address: %d", w.Code)
+	}
+	if _, err := New(Providers["openai"], "k", []Connection{{"plain", "http://example.com/mcp", "t"}}, false, slog.New(slog.DiscardHandler)); err == nil {
+		t.Error("a token could be sent unencrypted")
 	}
 }

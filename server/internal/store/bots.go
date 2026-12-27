@@ -157,7 +157,7 @@ func (s *Store) RemoveBot(ctx context.Context, id, by int64) (left []int64, stop
 		for _, q := range []string{
 			`DELETE FROM workspace_members WHERE user_id = $1`,
 			`DELETE FROM api_tokens WHERE user_id = $1`,
-			`UPDATE agents SET api_key = '' WHERE bot_id = $1`,
+			`UPDATE agents SET api_key = '', connections = (SELECT COALESCE(jsonb_agg(c - 'sealed'), '[]') FROM jsonb_array_elements(connections) c) WHERE bot_id = $1`,
 		} {
 			if _, err := tx.Exec(ctx, q, id); err != nil {
 				return err

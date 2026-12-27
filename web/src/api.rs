@@ -216,6 +216,18 @@ pub struct Agent {
     pub instructions: String,
     pub time_limit_minutes: u32,
     pub key_hint: String,
+    #[serde(default)]
+    pub connections: Vec<Connection>,
+}
+
+/// Another app an agent can use. Only owners get the address and the token's end.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Connection {
+    pub name: String,
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub token_hint: String,
 }
 
 #[derive(Clone, Debug, Deserialize)]

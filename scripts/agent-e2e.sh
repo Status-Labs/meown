@@ -21,7 +21,7 @@ podman exec meown-db psql -q -U meown -d meown \
   -c 'DROP DATABASE IF EXISTS meown_agent_check WITH (FORCE)' -c 'CREATE DATABASE meown_agent_check' >/dev/null
 export MEOWN_RUNNER_TOKEN=local-check-runner-token-0123456789
 MEOWN_DATABASE_URL="postgres://meown:meown@localhost:55440/meown_agent_check?sslmode=disable" MEOWN_ADDR="127.0.0.1:$port" \
-  MEOWN_DATA_DIR="$tmp/data" MEOWN_AUTH_PER_MINUTE=1000 "$tmp/meown-server" >"$tmp/server.log" 2>&1 &
+  MEOWN_DATA_DIR="$tmp/data" MEOWN_AUTH_PER_MINUTE=1000 MEOWN_WEBHOOK_ALLOW_PRIVATE=1 "$tmp/meown-server" >"$tmp/server.log" 2>&1 &
 pids+=($!)
 "$tmp/fake-model" -key fake-key-0123456789 >"$tmp/model.log" 2>&1 &
 pids+=($!)

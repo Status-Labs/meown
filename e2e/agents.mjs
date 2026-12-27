@@ -1,6 +1,7 @@
 // AI agents: an owner creates one, a member gives it a task in a channel and sees its progress
 // and answer. This test plays the agent runner; `make agent-e2e` runs real agents.
 // The server needs MEOWN_RUNNER_TOKEN set to the token below (make check sets it).
+import http from 'node:http';
 import { URL, page, signup, send, step, finish, sfx, shot } from './lib.mjs';
 
 const runnerToken = 'browser-tests-runner-token-0123456789';
@@ -13,7 +14,7 @@ const runner = async (path, body) => {
   return r.status === 204 ? null : r.json();
 };
 
-const a = await page('alice');
+const a = await page('alice', { expect: [/400/] });
 await signup(a, 'alice' + sfx);
 await a.click('text=+ New workspace');
 await a.fill('.modal input', 'Agents ' + sfx);
@@ -44,8 +45,39 @@ await a.waitForSelector('input[name=key][placeholder*="wxyz"]');
 await a.selectOption('select[name=limit]', '480');
 await a.click('.modal button:text("Save")');
 await a.waitForSelector('.modal button:text("New agent")');
-await a.click('.modal button[title=Close]');
 step('changed it, keeping its key');
+
+const app = http.createServer((req, res) => {
+  const ok = req.headers.authorization === 'Bearer app-token-0123456789';
+  res.writeHead(ok ? 200 : 401, { 'Content-Type': 'application/json' }).end('{}');
+});
+await new Promise(r => app.listen(0, '127.0.0.1', r));
+await a.click('.modal button:text("Edit")');
+await a.click('.modal button:text("Connect an app")');
+await a.fill('input[name=conn_name]', 'tasks');
+await a.fill('input[name=conn_url]', `http://127.0.0.1:${app.address().port}/mcp`);
+await a.fill('input[name=conn_token]', 'wrong');
+await a.click('.modal button:text("Save")');
+await a.waitForSelector('.modal .error:has-text("tasks didn\'t accept the token")');
+await a.fill('input[name=conn_token]', 'app-token-0123456789');
+await shot(a, 'agent-connection');
+await a.click('.modal button:text("Save")');
+await a.waitForSelector('.modal button:text("New agent")');
+app.close(); // saving again doesn't need the app
+await a.click('.modal button:text("Edit")');
+await a.waitForSelector('input[name=conn_token][placeholder*="6789"]');
+await a.click('.modal button:text("Save")');
+await a.waitForSelector('.modal button:text("New agent")');
+await a.click('.modal button:text("Edit")');
+await a.click('.modal button[title="Remove connection"]');
+await a.click('.modal button:text("Save")');
+await a.waitForSelector('.modal button:text("New agent")');
+await a.click('.modal button:text("Edit")');
+await a.waitForSelector('.modal button:text("Connect an app")');
+if (await a.locator('.connection').count()) throw new Error('the connection is still there');
+await a.click('.modal button:text("Cancel")');
+await a.click('.modal button[title=Close]');
+step('connected an app: a wrong token is caught, the right one is kept, and it can be removed');
 
 const box = '.composer textarea';
 await a.type(box, 'mail me@hel');
