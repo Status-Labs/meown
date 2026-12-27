@@ -454,8 +454,10 @@ img.avatar { object-fit: cover; }
 .cmd-list { border: 1px solid var(--border); border-radius: var(--radius); margin-bottom: 8px; background: var(--surface); }
 .cmd-list button { display: block; width: 100%; min-height: var(--control); padding: 6px 12px; text-align: left; }
 .cmd-list button + button { border-top: 1px solid var(--border); }
-.cmd-list button:hover, .cmd-list button:first-child { background: var(--subtle); }
+.cmd-list button:hover, .cmd-list:not(.people-list) button:first-child, .cmd-list .on { background: var(--subtle); }
 .cmd-list b { font: 500 13px var(--font-mono); }
+.people-list button { display: flex; align-items: center; gap: 8px; }
+.people-list .muted { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cmd-error { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--destructive); font-size: 13px; margin-bottom: 8px; }
 
 /* ---------- phones and touch ---------- */
