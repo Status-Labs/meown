@@ -80,9 +80,11 @@ type Conversation struct {
 	Name        *string `json:"name"`
 	Private     bool    `json:"private"`
 	// HasGuests is true when a workspace guest can read this channel.
-	HasGuests   bool     `json:"has_guests"`
-	Members     []User   `json:"members"`
-	LastMessage *Message `json:"last_message"`
+	HasGuests bool   `json:"has_guests"`
+	Members   []User `json:"members"`
+	// FormerMembers used to be here: people who left, and removed bots. Their messages stay.
+	FormerMembers []User   `json:"former_members"`
+	LastMessage   *Message `json:"last_message"`
 	// Only in the caller's conversation list: their read position and unread count (capped at 100).
 	LastReadID  *int64 `json:"last_read_id,omitempty"`
 	UnreadCount *int   `json:"unread_count,omitempty"`
@@ -196,7 +198,8 @@ func (s *Store) UserByUsername(ctx context.Context, username string) (User, erro
 func (s *Store) SearchUsers(ctx context.Context, prefix string, exclude int64, limit int) ([]User, error) {
 	rows, err := s.db.Query(ctx,
 		`SELECT `+userCols+` FROM users u
-		 WHERE u.username LIKE $1 || '%' AND u.id <> $2 ORDER BY u.username LIMIT $3`,
+		 WHERE u.username LIKE $1 || '%' AND u.id <> $2
+		   AND (NOT u.is_bot OR EXISTS (SELECT 1 FROM bots b WHERE b.user_id = u.id AND b.removed_at IS NULL)) ORDER BY u.username LIMIT $3`,
 		escapeLike(prefix), exclude, limit)
 	if err != nil {
 		return nil, err
@@ -235,6 +238,9 @@ const conversationCols = `
 	        WHERE cm.conversation_id = c.id AND wm.role = 'guest'),
 	(SELECT COALESCE(json_agg(` + userJSON + ` ORDER BY u.id), '[]')
 	   FROM conversation_members cm JOIN users u ON u.id = cm.user_id WHERE cm.conversation_id = c.id),
+	(SELECT COALESCE(json_agg(` + userJSON + ` ORDER BY u.id), '[]')
+	   FROM former_members f JOIN users u ON u.id = f.user_id WHERE f.conversation_id = c.id AND NOT EXISTS
+	     (SELECT 1 FROM conversation_members cm WHERE cm.conversation_id = c.id AND cm.user_id = f.user_id)),
 	(SELECT row_to_json(x) FROM (
 	   SELECT ` + messageCols + `
 	   FROM messages m WHERE m.conversation_id = c.id AND m.deleted_at IS NULL ORDER BY m.id DESC LIMIT 1) x)`
@@ -246,12 +252,12 @@ func scanConversation(r pgx.Row) (Conversation, error) {
 }
 
 func scanConversationInto(r pgx.Row, c *Conversation, extra ...any) error {
-	var members, last []byte
-	dest := append([]any{&c.ID, &c.Kind, &c.WorkspaceID, &c.Name, &c.Private, &c.HasGuests, &members, &last}, extra...)
+	var members, former, last []byte
+	dest := append([]any{&c.ID, &c.Kind, &c.WorkspaceID, &c.Name, &c.Private, &c.HasGuests, &members, &former, &last}, extra...)
 	if err := r.Scan(dest...); err != nil {
 		return err
 	}
-	if err := json.Unmarshal(members, &c.Members); err != nil {
+	if err := errors.Join(json.Unmarshal(members, &c.Members), json.Unmarshal(former, &c.FormerMembers)); err != nil {
 		return err
 	}
 	if last != nil {

@@ -99,7 +99,7 @@ func scanBot(r pgx.Row) (Bot, error) {
 }
 
 func (s *Store) Bot(ctx context.Context, id int64) (Bot, error) {
-	b, err := scanBot(s.db.QueryRow(ctx, `SELECT `+botCols+` FROM bots b JOIN users u ON u.id = b.user_id WHERE b.user_id = $1`, id))
+	b, err := scanBot(s.db.QueryRow(ctx, `SELECT `+botCols+` FROM bots b JOIN users u ON u.id = b.user_id WHERE b.user_id = $1 AND b.removed_at IS NULL`, id))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return b, ErrNotFound
 	}
@@ -108,7 +108,7 @@ func (s *Store) Bot(ctx context.Context, id int64) (Bot, error) {
 
 func (s *Store) Bots(ctx context.Context, wsID int64) ([]Bot, error) {
 	rows, err := s.db.Query(ctx, `SELECT `+botCols+` FROM bots b JOIN users u ON u.id = b.user_id
-		WHERE b.workspace_id = $1 ORDER BY u.username`, wsID)
+		WHERE b.workspace_id = $1 AND b.removed_at IS NULL ORDER BY u.username`, wsID)
 	if err != nil {
 		return nil, err
 	}
@@ -139,9 +139,10 @@ func (s *Store) UpdateBot(ctx context.Context, id int64, displayName, webhookURL
 	return s.Bot(ctx, id)
 }
 
-// DeleteBot retires a bot: it leaves the workspace and its conversations and its tokens stop
-// working. The user row stays so its past messages keep an author. Returns the conversations it left.
-func (s *Store) DeleteBot(ctx context.Context, id int64) (left []int64, err error) {
+// RemoveBot retires a bot: it leaves the workspace and its conversations, its tokens stop working,
+// and its keys are erased. Its messages, settings and past tasks stay as a record. Returns the
+// conversations it left and the tasks that were cut short.
+func (s *Store) RemoveBot(ctx context.Context, id, by int64) (left []int64, stopped []AgentTask, err error) {
 	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `DELETE FROM conversation_members WHERE user_id = $1 RETURNING conversation_id`, id)
 		if err != nil {
@@ -150,18 +151,30 @@ func (s *Store) DeleteBot(ctx context.Context, id int64) (left []int64, err erro
 		if left, err = pgx.CollectRows(rows, pgx.RowTo[int64]); err != nil {
 			return err
 		}
+		if err := addFormerMember(ctx, tx, id, left); err != nil {
+			return err
+		}
 		for _, q := range []string{
 			`DELETE FROM workspace_members WHERE user_id = $1`,
 			`DELETE FROM api_tokens WHERE user_id = $1`,
-			`DELETE FROM bots WHERE user_id = $1`,
+			`UPDATE agents SET api_key = '' WHERE bot_id = $1`,
 		} {
 			if _, err := tx.Exec(ctx, q, id); err != nil {
 				return err
 			}
 		}
-		return nil
+		if _, err := tx.Exec(ctx, `UPDATE bots SET removed_at = now(), removed_by = $2, webhook_secret = '' WHERE user_id = $1`, id, by); err != nil {
+			return err
+		}
+		rows, err = tx.Query(ctx, `UPDATE agent_tasks t SET state = 'stopped', stop_requested = true, finished_at = now()
+			WHERE bot_id = $1 AND state IN ('queued', 'running') RETURNING `+taskCols, id)
+		if err != nil {
+			return err
+		}
+		stopped, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (AgentTask, error) { return scanTask(r) })
+		return err
 	})
-	return left, err
+	return left, stopped, err
 }
 
 // WebhookTargets returns the bots in a conversation that have a webhook.
@@ -233,6 +246,6 @@ func (s *Store) BotDMAllowed(ctx context.Context, a, b int64) (bool, error) {
 	var ok bool
 	err := s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM bots bt
 		JOIN workspace_members m ON m.workspace_id = bt.workspace_id AND m.role IN ('owner', 'member')
-		WHERE (bt.user_id = $1 AND m.user_id = $2) OR (bt.user_id = $2 AND m.user_id = $1))`, a, b).Scan(&ok)
+		WHERE bt.removed_at IS NULL AND ((bt.user_id = $1 AND m.user_id = $2) OR (bt.user_id = $2 AND m.user_id = $1)))`, a, b).Scan(&ok)
 	return ok, err
 }

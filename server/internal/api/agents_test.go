@@ -2,6 +2,7 @@ package api_test
 
 import (
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -228,6 +229,31 @@ func TestAgents(t *testing.T) {
 	}
 	if s := report("x"); s != 410 {
 		t.Fatalf("sync for a removed agent: %d", s)
+	}
+
+	// Its messages keep an author, and owners keep a record of it, without its key.
+	said("Only members", "Finished", "forty-two", "Stopped before", "I'm not working", "Stopped (5s)", "Stopped: this agent was removed")
+	general = member.conversations()["general"]
+	if len(general.FormerMembers) != 1 || general.FormerMembers[0].ID != ag.ID || slices.ContainsFunc(general.Members, func(u store.User) bool { return u.ID == ag.ID }) {
+		t.Fatalf("former members: %+v", general.FormerMembers)
+	}
+	var record struct {
+		Agents  []store.Agent
+		Removed []store.RemovedAgent
+	}
+	owner.do("GET", "/workspaces/"+itoa(ws.ID)+"/agents", nil, &record)
+	if len(record.Agents) != 0 || len(record.Removed) != 1 || record.Removed[0].Tasks != 4 || record.Removed[0].RemovedBy != "owner" || record.Removed[0].Model != ag.Model {
+		t.Fatalf("record of the removed agent: %+v", record)
+	}
+	record.Removed = nil
+	if member.do("GET", "/workspaces/"+itoa(ws.ID)+"/agents", nil, &record); record.Removed != nil {
+		t.Fatalf("a member sees removed agents: %+v", record.Removed)
+	}
+	if s := owner.do("PUT", put, req, nil); s != 404 {
+		t.Fatalf("changed a removed agent: %d", s)
+	}
+	if s := owner.do("POST", "/dms", map[string]string{"username": "helper"}, nil); s != 403 {
+		t.Fatalf("DM with a removed agent: %d", s)
 	}
 }
 

@@ -38,7 +38,7 @@ fn App() -> impl IntoView {
 // ---------- helpers ----------
 
 pub fn other_member(c: &Conversation, me: i64) -> User {
-    c.members.iter().find(|u| u.id != me).or(c.members.first()).cloned().unwrap_or(User {
+    c.members.iter().chain(&c.former_members).find(|u| u.id != me).or(c.members.first()).cloned().unwrap_or(User {
         id: 0,
         username: "?".into(),
         display_name: "Unknown".into(),
@@ -389,6 +389,8 @@ fn ConversationView() -> impl IntoView {
         let id = conv_id();
         state.convs.with(|cs| cs.iter().find(|c| c.id == id).cloned())
     };
+    // A direct message with a bot that was removed: there's nobody to write to.
+    let no_reply = Memo::new(move |_| conv().is_some_and(|c| !c.is_channel() && c.members.len() < 2));
     let dialog = expect_context::<AppState>().dialog;
 
     // Rows with a flag for whether to show the author header (grouping messages within 5 minutes).
@@ -636,11 +638,14 @@ fn ConversationView() -> impl IntoView {
                 } else {
                     let u = other_member(&c, state.me());
                     let uid = u.id;
+                    let gone = c.members.len() < 2;
                     let username = u.username.clone();
                     view! {
                         <Avatar user=u.clone() small=true/>
                         <div><div class="name">{u.display_name}</div><div class="muted small">
-                            {move || if state.present.with(|p| p.contains(&uid)) {
+                            {move || if gone {
+                                view! { <span>"Removed"</span> }.into_any()
+                            } else if state.present.with(|p| p.contains(&uid)) {
                                 view! { <span class="active-now">"Active now"</span> }.into_any()
                             } else {
                                 view! { <span>"@"{username.clone()}</span> }.into_any()
@@ -667,7 +672,8 @@ fn ConversationView() -> impl IntoView {
                 </For>
             </div>
             <div class="typing-line">{move || typing_text(state, conv_id())}</div>
-            <form class="composer" on:submit=move |e: ev::SubmitEvent| { e.prevent_default(); submit(); }>
+            <p class="muted center" hidden=move || !no_reply.get()>"This bot was removed. Its messages stay here."</p>
+            <form class="composer" hidden=move || no_reply.get() on:submit=move |e: ev::SubmitEvent| { e.prevent_default(); submit(); }>
                 {move || state.replying.with(|r| r.get(&conv_id()).cloned()).map(|r| {
                     let name = author_name(state, r.author_id);
                     view! {
@@ -824,10 +830,16 @@ fn mention_at(text: &str, caret: usize) -> Option<(String, String)> {
 /// Quick reactions offered on hover. A full picker would cost bundle size for little gain.
 const QUICK_EMOJI: [&str; 6] = ["👍", "❤️", "😂", "🎉", "😮", "🙏"];
 
-pub fn author_name(state: AppState, id: i64) -> String {
+/// Someone in your conversations, and whether they're gone from all of them.
+fn person(state: AppState, id: i64) -> Option<(User, bool)> {
     state.convs.with(|cs| {
-        cs.iter().flat_map(|c| c.members.iter()).find(|u| u.id == id).map(|u| u.display_name.clone())
-    }).unwrap_or_else(|| "Someone".into())
+        let find = |gone: bool| cs.iter().flat_map(|c| if gone { &c.former_members } else { &c.members }).find(|u| u.id == id);
+        find(false).map(|u| (u.clone(), false)).or_else(|| find(true).map(|u| (u.clone(), true)))
+    })
+}
+
+pub fn author_name(state: AppState, id: i64) -> String {
+    person(state, id).map_or_else(|| "Someone".into(), |p| p.0.display_name)
 }
 
 /// "Alice is typing…", "Alice and Bob are typing…", "Several people are typing…".
@@ -846,9 +858,7 @@ fn MessageRow(msg: UiMessage, head: bool) -> impl IntoView {
     let state = expect_context::<AppState>();
     let author_id = msg.author_id;
     // Reactive, so name and avatar changes show up on messages already on screen.
-    let author = Memo::new(move |_| {
-        state.convs.with(|cs| cs.iter().flat_map(|c| c.members.iter()).find(|u| u.id == author_id).cloned())
-    });
+    let author = Memo::new(move |_| person(state, author_id));
     let me = state.me();
     let mine = msg.author_id == me;
     let key = msg.key.clone();
@@ -867,12 +877,13 @@ fn MessageRow(msg: UiMessage, head: bool) -> impl IntoView {
         <div class="msg" class:head=head class:mine=mine class:pending=msg.status == Status::Pending
             class:failed=msg.status == Status::Failed class:flash=move || id.is_some() && state.highlight.get() == id
             id=id.map(|i| format!("m{i}")) tabindex=id.map(|_| "0")>
-            {head.then(|| move || author.get().map(|u| view! { <Avatar user=u/> }))}
+            {head.then(|| move || author.get().map(|p| view! { <Avatar user=p.0/> }))}
             <div class="msg-body">
                 {head.then(|| view! {
                     <div class="msg-meta">
-                        <span class="name">{move || author.get().map(|u| u.display_name).unwrap_or_default()}</span>
-                        {move || author.get().is_some_and(|u| u.bot).then(|| view! { <span class="bot-tag">"BOT"</span> })}
+                        <span class="name">{move || author.get().map(|p| p.0.display_name)}</span>
+                        <span class="bot-tag" hidden=move || !author.get().is_some_and(|p| p.0.bot)>"BOT"</span>
+                        <span class="muted small">{move || author.get().filter(|p| p.1).map(|p| if p.0.bot { "(removed)" } else { "(left)" })}</span>
                         <span class="when">{time_hm(&msg.created_at)}</span>
                     </div>
                 })}

@@ -221,6 +221,13 @@ func (s *Store) AcceptInvite(ctx context.Context, inv Invite, userID int64) (joi
 	return joined, err
 }
 
+// addFormerMember records that a user left conversations, so their messages keep a name.
+func addFormerMember(ctx context.Context, tx pgx.Tx, userID int64, convs []int64) error {
+	_, err := tx.Exec(ctx, `INSERT INTO former_members (conversation_id, user_id, left_at) SELECT unnest($2::bigint[]), $1, now()
+		ON CONFLICT (conversation_id, user_id) DO UPDATE SET left_at = now()`, userID, convs)
+	return err
+}
+
 // RemoveMember takes a user out of the workspace and all its channels, returning those channels.
 func (s *Store) RemoveMember(ctx context.Context, wsID, userID int64) (left []int64, err error) {
 	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
@@ -244,6 +251,9 @@ func (s *Store) RemoveMember(ctx context.Context, wsID, userID int64) (left []in
 			return err
 		}
 		if left, err = pgx.CollectRows(rows, pgx.RowTo[int64]); err != nil {
+			return err
+		}
+		if err := addFormerMember(ctx, tx, userID, left); err != nil {
 			return err
 		}
 		_, err = tx.Exec(ctx, `DELETE FROM workspace_members WHERE workspace_id = $1 AND user_id = $2`, wsID, userID)

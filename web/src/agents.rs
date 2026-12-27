@@ -75,7 +75,7 @@ pub fn Agents(ws: i64) -> impl IntoView {
                 <div class="stack">
                     <p class="muted">"Agents do work you describe in a message: research, writing, code. Message one, or mention it in a channel it's in. Say \u{201c}stop\u{201d} to stop it."</p>
                     {move || list.get().map(|l| {
-                        let enabled = l.enabled;
+                        let (enabled, none_removed) = (l.enabled, l.removed.is_empty());
                         view! {
                             <ul class="people">
                                 {l.agents.into_iter().map(|a| {
@@ -100,6 +100,14 @@ pub fn Agents(ws: i64) -> impl IntoView {
                             } else {
                                 view! { <p class="muted">"Workspace owners can add agents."</p> }.into_any()
                             }}
+                            <details class="removed" hidden=none_removed>
+                                <summary>"Removed agents"</summary>
+                                {l.removed.into_iter().map(|a| {
+                                    let on = String::from(js_sys::Date::new(&a.removed_at.into()).to_date_string());
+                                    let text = format!("{} (@{})\n{} · {}\nTasks: {}. Removed {} by {}", a.display_name, a.username, kind_name(&a.agent), a.model, a.tasks, on, a.removed_by);
+                                    view! { <p class="muted small">{text}</p> }
+                                }).collect_view()}
+                            </details>
                         }
                     })}
                     <ErrorLine err/>

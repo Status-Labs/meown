@@ -57,10 +57,10 @@ const agentCols = userCols + `, b.workspace_id, a.agent, a.provider, a.model, a.
 
 const agentFrom = ` FROM agents a JOIN bots b ON b.user_id = a.bot_id JOIN users u ON u.id = a.bot_id `
 
-func scanAgent(r pgx.Row) (Agent, error) {
+func scanAgent(r pgx.Row, extra ...any) (Agent, error) {
 	var a Agent
 	var err error
-	a.User, err = scanUser(r, &a.WorkspaceID, &a.Agent, &a.Provider, &a.Model, &a.Instructions, &a.TimeLimitMinutes, &a.KeyHint)
+	a.User, err = scanUser(r, append([]any{&a.WorkspaceID, &a.Agent, &a.Provider, &a.Model, &a.Instructions, &a.TimeLimitMinutes, &a.KeyHint}, extra...)...)
 	return a, err
 }
 
@@ -83,7 +83,7 @@ func (s *Store) CreateAgent(ctx context.Context, wsID, createdBy int64, username
 }
 
 func (s *Store) Agent(ctx context.Context, id int64) (Agent, error) {
-	a, err := scanAgent(s.db.QueryRow(ctx, `SELECT `+agentCols+agentFrom+`WHERE a.bot_id = $1`, id))
+	a, err := scanAgent(s.db.QueryRow(ctx, `SELECT `+agentCols+agentFrom+`WHERE a.bot_id = $1 AND b.removed_at IS NULL`, id))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return a, ErrNotFound
 	}
@@ -91,11 +91,35 @@ func (s *Store) Agent(ctx context.Context, id int64) (Agent, error) {
 }
 
 func (s *Store) Agents(ctx context.Context, wsID int64) ([]Agent, error) {
-	rows, err := s.db.Query(ctx, `SELECT `+agentCols+agentFrom+`WHERE b.workspace_id = $1 ORDER BY u.username`, wsID)
+	rows, err := s.db.Query(ctx, `SELECT `+agentCols+agentFrom+`WHERE b.workspace_id = $1 AND b.removed_at IS NULL ORDER BY u.username`, wsID)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (Agent, error) { return scanAgent(r) })
+}
+
+// RemovedAgent is the record of an agent that was removed.
+type RemovedAgent struct {
+	Agent
+	RemovedAt time.Time `json:"removed_at"`
+	RemovedBy string    `json:"removed_by"` // display name
+	Tasks     int       `json:"tasks"`      // how many it was given
+}
+
+// RemovedAgents lists a workspace's removed agents, the latest first.
+func (s *Store) RemovedAgents(ctx context.Context, wsID int64) ([]RemovedAgent, error) {
+	rows, err := s.db.Query(ctx, `SELECT `+agentCols+`, b.removed_at, COALESCE(r.display_name, ''),
+		(SELECT count(*) FROM agent_tasks t WHERE t.bot_id = a.bot_id)::int`+agentFrom+`
+		LEFT JOIN users r ON r.id = b.removed_by
+		WHERE b.workspace_id = $1 AND b.removed_at IS NOT NULL ORDER BY b.removed_at DESC`, wsID)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (a RemovedAgent, err error) {
+		a.Agent, err = scanAgent(r, &a.RemovedAt, &a.RemovedBy, &a.Tasks)
+		a.RemovedAt = a.RemovedAt.UTC()
+		return a, err
+	})
 }
 
 // UpdateAgent replaces the agent's name and configuration, and its API key if one is given.
@@ -189,7 +213,8 @@ func (s *Store) StopAgentTask(ctx context.Context, botID, convID int64) (t Agent
 // Returns ErrNotFound if nothing is waiting.
 func (s *Store) ClaimAgentTask(ctx context.Context, runner string) (t AgentTask, sealedKey []byte, err error) {
 	t, err = scanTask(s.db.QueryRow(ctx, `UPDATE agent_tasks t SET state = 'running', runner = $1, seen_at = now(), started_at = now()
-		FROM agents a WHERE a.bot_id = t.bot_id AND t.id = (SELECT id FROM agent_tasks WHERE state = 'queued' ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED)
+		FROM agents a WHERE a.bot_id = t.bot_id AND t.id = (SELECT q.id FROM agent_tasks q JOIN bots b ON b.user_id = q.bot_id
+			WHERE q.state = 'queued' AND b.removed_at IS NULL ORDER BY q.id LIMIT 1 FOR UPDATE OF q SKIP LOCKED)
 		RETURNING `+taskCols+`, a.api_key`, runner), &sealedKey)
 	return t, sealedKey, err
 }

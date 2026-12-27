@@ -169,6 +169,9 @@ pub struct Conversation {
     #[serde(default)]
     pub has_guests: bool,
     pub members: Vec<User>,
+    /// People who left and bots that were removed.
+    #[serde(default)]
+    pub former_members: Vec<User>,
     pub last_message: Option<Message>,
     /// Only in the conversation list: the server's unread count for you.
     #[serde(default)]
@@ -220,6 +223,20 @@ pub struct Agents {
     /// False when the server isn't set up to run agents.
     pub enabled: bool,
     pub agents: Vec<Agent>,
+    /// Only for owners.
+    #[serde(default)]
+    pub removed: Vec<RemovedAgent>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct RemovedAgent {
+    pub username: String,
+    pub display_name: String,
+    pub agent: String,
+    pub model: String,
+    pub removed_at: String,
+    pub removed_by: String,
+    pub tasks: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]

@@ -501,3 +501,5 @@ img.avatar { object-fit: cover; }
 @media (prefers-reduced-motion: reduce) {
   .msg.flash { animation-timing-function: step-end; }
 }
+.removed summary { cursor: pointer; padding: 8px 0; color: var(--muted); }
+.removed p { margin: 0 0 10px; white-space: pre-line; }

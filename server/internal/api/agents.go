@@ -284,6 +284,8 @@ type agentList struct {
 	// Enabled is false when this server isn't set up to run agents.
 	Enabled bool          `json:"enabled"`
 	Agents  []store.Agent `json:"agents"`
+	// Removed agents, for owners only.
+	Removed []store.RemovedAgent `json:"removed,omitempty"`
 }
 
 var modelRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/@~-]{0,99}$`)
@@ -328,7 +330,8 @@ func (a *API) listAgents(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if _, ok := a.requireRole(w, r, id, store.RoleOwner, store.RoleMember); !ok {
+	role, ok := a.requireRole(w, r, id, store.RoleOwner, store.RoleMember)
+	if !ok {
 		return
 	}
 	list, err := a.store.Agents(r.Context(), id)
@@ -336,7 +339,14 @@ func (a *API) listAgents(w http.ResponseWriter, r *http.Request) {
 		a.internal(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, agentList{Enabled: a.opts.RunnerToken != "", Agents: list})
+	res := agentList{Enabled: a.opts.RunnerToken != "", Agents: list}
+	if role == store.RoleOwner {
+		if res.Removed, err = a.store.RemovedAgents(r.Context(), id); err != nil {
+			a.internal(w, r, err)
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, res)
 }
 
 func (a *API) createAgent(w http.ResponseWriter, r *http.Request) {

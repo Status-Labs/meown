@@ -240,12 +240,15 @@ func (a *API) deleteBot(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	left, err := a.store.DeleteBot(r.Context(), bot.ID)
+	left, stopped, err := a.store.RemoveBot(r.Context(), bot.ID, currentUser(r).ID)
 	if err != nil {
 		a.internal(w, r, err)
 		return
 	}
 	a.hub.Disconnect(bot.ID)
+	for _, t := range stopped {
+		a.agents.status(r.Context(), t, "Stopped: this agent was removed.")
+	}
 	for _, c := range left {
 		a.publishConversation(r, c, "conversation.updated")
 	}
