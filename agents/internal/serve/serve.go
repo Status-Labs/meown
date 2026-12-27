@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -20,13 +19,16 @@ import (
 
 type Options struct {
 	URL, Token string
-	Dir        string // where tasks keep their files
-	Max        int    // tasks at once
+	Dir        string        // where tasks keep their files
+	Max        int           // tasks at once
+	Disk       int64         // bytes an agent's files can take in a conversation; default 2 GB
+	Keep       time.Duration // how long unused files are kept; default 30 days
 	// Agent has the settings every task shares: runtime, limits, log.
 	Agent runner.Config
 
 	start  func(context.Context, runner.Config) (agent, error)
 	report time.Duration
+	files  *folders
 }
 
 // agent is a running runner.Task.
@@ -58,6 +60,28 @@ func Run(ctx context.Context, o Options) error {
 		o.report = 2 * time.Second
 	}
 	log := o.Agent.Log
+	if o.Disk == 0 {
+		o.Disk = 2 << 30
+	}
+	if o.Keep == 0 {
+		o.Keep = 30 * 24 * time.Hour
+	}
+	if err := os.MkdirAll(o.Dir, 0o700); err != nil {
+		return err
+	}
+	o.files = &folders{dir: o.Dir, limit: o.Disk, keep: o.Keep, log: log, free: freeSpace, inUse: map[string]chan struct{}{}}
+	go func() {
+		tick := time.NewTicker(time.Hour)
+		defer tick.Stop()
+		for {
+			o.files.sweep()
+			select {
+			case <-tick.C:
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
 	log.Info("waiting for tasks", "server", o.URL, "runner", m.runner, "max", o.Max)
 	slots := make(chan struct{}, o.Max)
 	var wg sync.WaitGroup
@@ -130,7 +154,13 @@ func (j *job) run(shutdown context.Context) (state string, err error) {
 	go j.heartbeat(alive, end)
 
 	after := j.t.Inputs[len(j.t.Inputs)-1].ID
-	err = j.work(ctx, &after)
+	// Kept between tasks, so an agent can carry on with its files in the same conversation.
+	f, err := j.o.files.use(ctx, fmt.Sprintf("agent-%d-conversation-%d", j.t.BotID, j.t.ConversationID))
+	if err == nil {
+		go f.watch(alive, 5*time.Second, end)
+		err = j.work(ctx, &after, f)
+		f.release()
+	}
 	if cause := context.Cause(ctx); cause != nil {
 		err = cause
 	}
@@ -172,12 +202,11 @@ func reason(err error) string {
 var errStopped = errors.New("stopped")
 
 // work runs the agent until it has answered everything.
-func (j *job) work(ctx context.Context, after *int64) error {
+func (j *job) work(ctx context.Context, after *int64, f *folder) error {
 	cfg := j.o.Agent
 	cfg.Agent, cfg.Provider, cfg.Model, cfg.Key = j.t.Agent, j.t.Provider, j.t.Model, j.t.APIKey
 	cfg.Instructions = instructions(j.t)
-	// Kept between tasks, so an agent can carry on with its files in the same conversation.
-	cfg.Dir = filepath.Join(j.o.Dir, fmt.Sprintf("agent-%d-conversation-%d", j.t.BotID, j.t.ConversationID))
+	cfg.Dir = f.path
 	cfg.Label = "serve"
 	cfg.OnEvent = j.event
 	a, err := j.o.start(ctx, cfg)
@@ -187,8 +216,17 @@ func (j *job) work(ctx context.Context, after *int64) error {
 	defer a.Close()
 
 	inputs, prompt := j.t.Inputs, ""
+	if f.crowded {
+		prompt = "/workspace is over its limit of " + size(f.all.limit) + ". First delete files that aren't needed.\n\n"
+	}
+	if f.notes != "" {
+		prompt += "Your notes from earlier tasks (/workspace/" + notesFile + "):\n" + f.notes + "\n\n"
+	}
 	if j.t.Context != "" {
-		prompt = "Recent messages in this conversation, for context:\n" + j.t.Context + "\n\nThe message for you:\n"
+		prompt += "Recent messages in this conversation, for context:\n" + j.t.Context + "\n\n"
+	}
+	if prompt != "" {
+		prompt += "The message for you:\n"
 	}
 	for turn := 1; ; turn++ {
 		for _, in := range inputs {
@@ -367,7 +405,12 @@ func instructions(t task) string {
 	s := "You are @" + t.Username + `, an AI agent in Meown, a team chat. Messages reach you as "@name: text".
 What you say after your last step is posted to the chat, so make it the answer: short, and in plain text.
 You work alone in a container: nobody sees your files or can answer questions while you work. If you need
-something, say so in your answer. Files in /workspace stay for your next task in this conversation.
+something, say so in your answer. Files in /workspace stay for your next task in this conversation,
+until they go unused for a while; nothing else stays, and you won't remember this task.
+/workspace/notes.md is your memory: you get it at the start of each task. Before you answer, add what
+will help later, such as people's preferences, decisions, facts that took work to find, and what your
+files are for. Keep it short and current, never put passwords or keys in it, and don't mention it
+unless asked. Skip it if there's nothing worth keeping.
 You can reach public websites over HTTP and HTTPS, and nothing else.`
 	if t.Instructions != "" {
 		s += "\n\nInstructions from the workspace's owner:\n" + t.Instructions

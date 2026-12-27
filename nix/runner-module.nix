@@ -47,7 +47,8 @@ let
       echo ${images} >${state}/images
     fi
     exec ${cfg.package}/bin/meown-runner serve -dir ${state}/tasks -runtime runsc -cgroups \
-      -max ${toString cfg.maxTasks} -memory ${cfg.memory} -cpus ${cfg.cpus} ${lib.escapeShellArgs cfg.extraArgs}
+      -max ${toString cfg.maxTasks} -memory ${cfg.memory} -cpus ${cfg.cpus} \
+      -disk ${cfg.disk} -keep ${toString (cfg.keepDays * 24)}h ${lib.escapeShellArgs cfg.extraArgs}
   '';
 in
 {
@@ -62,6 +63,8 @@ in
     maxTasks = mkOption { type = types.ints.positive; default = 2; description = "Tasks to run at once."; };
     memory = mkOption { type = types.str; default = "1500m"; description = "Memory limit for each task."; };
     cpus = mkOption { type = types.str; default = "1"; description = "CPU limit for each task."; };
+    disk = mkOption { type = types.str; default = "2g"; description = "How much an agent's files can take in each conversation."; };
+    keepDays = mkOption { type = types.ints.positive; default = 30; description = "Remove an agent's files after this many days unused. Its notes stay for a year."; };
     extraArgs = mkOption { type = types.listOf types.str; default = [ ]; description = "More `meown-runner serve` options."; };
   };
 

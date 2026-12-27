@@ -48,7 +48,13 @@ func serveTasks(args []string) error {
 	fs.StringVar(&o.Agent.CPUs, "cpus", "1", "CPU limit for each task")
 	fs.BoolVar(&o.Agent.Cgroups, "cgroups", false, "enforce the limits for rootless gVisor; needs a systemd service with Delegate=yes")
 	fs.StringVar(&o.Agent.BaseURL, "base-url", "", "use this address for every provider (testing)")
+	disk := fs.String("disk", "2g", "how much an agent's files can take in each conversation")
+	fs.DurationVar(&o.Keep, "keep", 30*24*time.Hour, "remove an agent's files after this long unused; its notes stay for a year")
 	fs.Parse(args)
+	var err error
+	if o.Disk, err = runner.ParseBytes(*disk); err != nil {
+		return err
+	}
 	if o.Max < 1 {
 		return fmt.Errorf("-max must be at least 1")
 	}

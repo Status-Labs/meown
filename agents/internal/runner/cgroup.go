@@ -17,7 +17,7 @@ import (
 type cgroup struct{ dir string }
 
 func newCgroup(name, memory, cpus string) (*cgroup, error) {
-	mem, err := parseBytes(memory)
+	mem, err := ParseBytes(memory)
 	if err != nil {
 		return nil, err
 	}
@@ -89,8 +89,8 @@ func (c *cgroup) remove() error {
 	return err
 }
 
-// parseBytes reads a size like podman's: 1500m, 2g.
-func parseBytes(s string) (int64, error) {
+// ParseBytes reads a size like podman's: 1500m, 2g.
+func ParseBytes(s string) (int64, error) {
 	num, shift := strings.ToLower(s), 0
 	if num != "" {
 		if i := strings.IndexByte("bkmgt", num[len(num)-1]); i >= 0 {
@@ -99,7 +99,7 @@ func parseBytes(s string) (int64, error) {
 	}
 	n, err := strconv.ParseInt(num, 10, 64)
 	if err != nil || n <= 0 || n > 1<<20 && shift >= 40 {
-		return 0, fmt.Errorf("bad memory limit %q", s)
+		return 0, fmt.Errorf("bad size %q", s)
 	}
 	return n << shift, nil
 }
