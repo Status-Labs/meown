@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strconv"
 	"syscall"
 	"time"
@@ -34,12 +35,25 @@ func signHook(secret string, ts int64, body []byte) string {
 	return "v1=" + hex.EncodeToString(m.Sum(nil))
 }
 
-var errPrivateAddr = errors.New("webhook address is private")
+var errPrivateAddr = errors.New("the address is private")
 
-// hookClient makes webhook requests. Unless allowPrivate is set it refuses to connect to
+// Ranges that lead nowhere public, or back inside through a translation.
+var specialRanges = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"), netip.MustParsePrefix("100.64.0.0/10"), netip.MustParsePrefix("192.0.0.0/24"),
+	netip.MustParsePrefix("198.18.0.0/15"), netip.MustParsePrefix("240.0.0.0/4"),
+	netip.MustParsePrefix("64:ff9b::/96"), netip.MustParsePrefix("64:ff9b:1::/48"), netip.MustParsePrefix("2002::/16"),
+}
+
+func publicAddr(ip netip.Addr) bool {
+	ip = ip.Unmap()
+	return ip.IsGlobalUnicast() && !ip.IsPrivate() &&
+		!slices.ContainsFunc(specialRanges, func(p netip.Prefix) bool { return p.Contains(ip) })
+}
+
+// outsideClient makes requests to addresses that people and bots give us. Unless allowPrivate is set it refuses to connect to
 // loopback, private and link-local addresses, checked on the resolved IP at dial time so DNS
-// tricks can't point a webhook at internal services.
-func hookClient(allowPrivate bool, timeout time.Duration) *http.Client {
+// tricks and redirects can't lead to internal services.
+func outsideClient(allowPrivate bool, timeout time.Duration) *http.Client {
 	d := &net.Dialer{Timeout: timeout}
 	if !allowPrivate {
 		d.Control = func(network, address string, _ syscall.RawConn) error {
@@ -47,9 +61,7 @@ func hookClient(allowPrivate bool, timeout time.Duration) *http.Client {
 			if err != nil {
 				return err
 			}
-			ip := ap.Addr().Unmap()
-			if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsUnspecified() || ip.IsMulticast() ||
-				netip.MustParsePrefix("100.64.0.0/10").Contains(ip) {
+			if !publicAddr(ap.Addr()) {
 				return errPrivateAddr
 			}
 			return nil
@@ -76,7 +88,7 @@ type hooks struct {
 }
 
 func newHooks(s *store.Store, log *slog.Logger, allowPrivate bool) *hooks {
-	h := &hooks{store: s, client: hookClient(allowPrivate, 5*time.Second), log: log, queue: make(chan hookJob, 1000)}
+	h := &hooks{store: s, client: outsideClient(allowPrivate, 5*time.Second), log: log, queue: make(chan hookJob, 1000)}
 	for range 4 {
 		go h.work()
 	}

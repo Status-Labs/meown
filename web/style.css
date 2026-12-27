@@ -346,6 +346,22 @@ img.avatar { object-fit: cover; }
   color: inherit; text-decoration: none; transition: background var(--fast);
 }
 .file:hover { background: var(--subtle); }
+.text a { color: inherit; text-underline-offset: 3px; }
+.preview { display: flex; align-items: flex-start; gap: 4px; margin-top: 4px; }
+.preview a { display: block; min-width: 0; color: inherit; text-decoration: none; }
+.preview img { display: block; max-width: 100%; object-fit: contain; border: 1px solid var(--border); background: var(--surface); }
+.preview .card {
+  display: grid; gap: 2px; max-width: 420px; padding: 10px 12px; border: 1px solid var(--border); background: var(--surface);
+  transition: background var(--fast);
+}
+.preview .card:hover { background: var(--subtle); }
+.preview .card img { margin-top: 8px; object-fit: cover; }
+.preview-title { font-weight: 600; overflow-wrap: anywhere; }
+.preview-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; font-size: 13px; }
+.preview-text:empty { display: none; }
+.preview .icon { opacity: 0; }
+.msg:hover .preview .icon, .preview .icon:focus-visible { opacity: 1; }
+@media (pointer: coarse) { .preview .icon { opacity: 1; } }
 .file-icon { flex-shrink: 0; color: var(--muted); }
 .file-icon::before { width: 20px; height: 20px; }
 .file-text, .chip-text { display: grid; min-width: 0; flex: 1; }

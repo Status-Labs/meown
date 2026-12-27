@@ -16,7 +16,6 @@ const inviteTTL = 7 * 24 * time.Hour
 
 var channelNameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,39}$`)
 
-
 // requireRole loads the caller's workspace role and checks it is one of allowed.
 // Non-members get a 404 so workspace ids don't leak.
 func (a *API) requireRole(w http.ResponseWriter, r *http.Request, wsID int64, allowed ...string) (string, bool) {

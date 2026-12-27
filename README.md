@@ -178,7 +178,8 @@ Environment variables for `meown-server` (the NixOS module sets these from `serv
 | `MEOWN_S3_ENDPOINT`, `MEOWN_S3_REGION`, `MEOWN_S3_PREFIX`, `MEOWN_S3_PATH_STYLE` | `https://t3.storage.dev`, `auto`, none, off | Bucket details |
 | `MEOWN_S3_ACCESS_KEY_ID`, `MEOWN_S3_SECRET_ACCESS_KEY` | `AWS_*` equivalents | Bucket keys |
 | `MEOWN_RUNNER_TOKEN` | none | Turns on AI agents: the token their runner uses, at least 32 characters ([agents/README.md](agents/README.md)) |
-| `MEOWN_WEBHOOK_ALLOW_PRIVATE` | off | Let bot webhooks reach private addresses (local dev only) |
+| `MEOWN_WEBHOOK_ALLOW_PRIVATE` | off | Let bot webhooks and link previews reach private addresses (local dev only) |
+| `MEOWN_LINK_PREVIEWS` | on | `0` keeps the server from opening links in messages to preview them |
 
 `/healthz` answers if the process is up; `/readyz` also checks the database and reports the version.
 

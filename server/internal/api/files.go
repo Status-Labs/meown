@@ -67,7 +67,8 @@ func (a *API) sign(id int64, variant string, exp int64) string {
 	return base64.RawURLEncoding.EncodeToString(m.Sum(nil)[:16])
 }
 
-// fileURL is a relative, signed link to a file ("o", the original) or its preview ("t").
+// fileURL is a relative, signed link to a file ("o", the original) or its thumbnail ("t"), or to
+// the image of a message's link preview ("p", with the message's id).
 func (a *API) fileURL(id int64, variant, name string) string {
 	day := int64(24 * time.Hour / time.Second)
 	exp := (time.Now().Unix()/day+1)*day + int64(urlLifetime/time.Second)
@@ -90,6 +91,10 @@ func (a *API) signMessage(m *store.Message) {
 	}
 	for i := range m.Attachments {
 		a.signAttachment(&m.Attachments[i])
+	}
+	if m.Preview != nil && m.Preview.Width != nil {
+		u := a.fileURL(m.ID, "p", "preview")
+		m.Preview.ImageURL = &u
 	}
 }
 
@@ -199,12 +204,18 @@ func (a *API) download(w http.ResponseWriter, r *http.Request) {
 	variant := r.PathValue("variant")
 	exp, _ := strconv.ParseInt(r.URL.Query().Get("exp"), 10, 64)
 	sig := r.URL.Query().Get("sig")
-	if err != nil || (variant != "o" && variant != "t") || time.Now().Unix() > exp ||
+	if err != nil || (variant != "o" && variant != "t" && variant != "p") || time.Now().Unix() > exp ||
 		!hmac.Equal([]byte(sig), []byte(a.sign(id, variant, exp))) {
 		writeError(w, http.StatusForbidden, "invalid_link", "this link is invalid or has expired")
 		return
 	}
-	f, err := a.store.File(r.Context(), id)
+	var f store.File
+	if variant == "p" {
+		f.Name, f.ContentType = "preview", "image/*" // the real type is found from the contents
+		f.BlobKey, err = a.store.PreviewImage(r.Context(), id)
+	} else {
+		f, err = a.store.File(r.Context(), id)
+	}
 	if errors.Is(err, store.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "file_not_found", "no such file")
 		return
@@ -220,6 +231,8 @@ func (a *API) download(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		key, ct = *f.ThumbKey, ""
+	} else if variant == "p" {
+		ct = ""
 	}
 	rd, err := a.blobs.Open(r.Context(), key)
 	if errors.Is(err, blob.ErrNotFound) {
@@ -236,7 +249,7 @@ func (a *API) download(w http.ResponseWriter, r *http.Request) {
 		h.Set("Content-Type", ct)
 	}
 	disposition := "attachment"
-	if inlineTypes[f.ContentType] {
+	if inlineTypes[f.ContentType] || variant == "p" {
 		disposition = "inline"
 	}
 	h.Set("Content-Disposition", mime.FormatMediaType(disposition, map[string]string{"filename": f.Name}))

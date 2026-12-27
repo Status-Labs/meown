@@ -66,6 +66,8 @@ pub struct UiMessage {
     pub edited: bool,
     pub reply_to: Option<ReplyRef>,
     pub reactions: Vec<Reaction>,
+    #[serde(default)]
+    pub preview: Option<api::Preview>,
     /// Bumped on every change, so the row re-renders.
     pub rev: u32,
 }
@@ -83,6 +85,7 @@ impl UiMessage {
             edited: m.edited_at.is_some(),
             reply_to: m.reply_to.clone(),
             reactions: m.reactions.clone(),
+            preview: m.preview.clone(),
             rev: 0,
         }
     }
@@ -94,6 +97,7 @@ impl UiMessage {
         self.reply_to = m.reply_to.clone();
         self.reactions = m.reactions.clone();
         self.attachments = m.attachments.clone();
+        self.preview = m.preview.clone();
         self.rev += 1;
     }
 }
@@ -855,6 +859,7 @@ impl AppState {
                 edited: false,
                 reply_to: reply_to.clone(),
                 reactions: vec![],
+                preview: None,
                 rev: 0,
             })
         });
@@ -989,6 +994,16 @@ impl AppState {
                         });
                     }
                 }
+            }
+        });
+    }
+
+    /// Takes the preview off your message; the change comes back as an event.
+    pub fn delete_preview(&self, id: i64) {
+        let (s, Some(token)) = (*self, self.token()) else { return };
+        spawn_local(async move {
+            if let Err(e) = api::delete_preview(&token, id).await {
+                s.handle_err(&e);
             }
         });
     }

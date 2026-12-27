@@ -108,6 +108,21 @@ pub struct Message {
     pub reply_to: Option<ReplyRef>,
     #[serde(default)]
     pub reactions: Vec<Reaction>,
+    #[serde(default)]
+    pub preview: Option<Preview>,
+}
+
+/// What a message's first link leads to.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Preview {
+    pub url: String,
+    pub site: String,
+    pub title: String,
+    pub description: String,
+    pub image_only: bool,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub image_url: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -357,6 +372,10 @@ pub async fn edit_message(token: &str, id: i64, body: &str) -> Result<Message, A
 
 pub async fn delete_message(token: &str, id: i64) -> Result<(), ApiError> {
     send_empty(authed(Request::delete(&format!("{}/messages/{id}", base())), token).build()).await
+}
+
+pub async fn delete_preview(token: &str, id: i64) -> Result<(), ApiError> {
+    send_empty(authed(Request::delete(&format!("{}/messages/{id}/preview", base())), token).build()).await
 }
 
 pub async fn react(token: &str, id: i64, emoji: &str, on: bool) -> Result<Message, ApiError> {

@@ -7,6 +7,7 @@ Attachments, previews and avatars are files, in an S3-compatible bucket (such as
 ```
 attachments/date=2026-12-24/conversation_id=7/<random>.png   uploads, as sent
 thumbnails/date=2026-12-24/conversation_id=7/<random>.jpg    previews of large images
+previews/date=2026-12-24/conversation_id=7/<random>          images of link previews
 avatars/<random>.jpg                                         profile pictures
 ```
 - `date` is the upload day in UTC. `conversation_id` matches `conversations.id`.
