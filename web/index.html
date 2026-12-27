@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content" />
   <meta name="color-scheme" content="dark light" />
   <meta name="theme-color" />
   <title>Meown</title>
@@ -26,6 +26,14 @@
       try { localStorage.setItem('theme', theme); } catch {}
     }
     try { showTheme(localStorage.getItem('theme')); } catch { showTheme(); }
+    // iPhones lay the keyboard over the page: fit the app in the part that's still visible.
+    const view = window.visualViewport;
+    view?.addEventListener('resize', () => {
+      if (view.scale !== 1) return; // zoomed in, not a keyboard
+      const covered = innerHeight - view.height > 100;
+      document.documentElement.style.height = covered ? view.height + 'px' : '';
+      if (covered) scrollTo(0, 0);
+    });
     addEventListener('storage', e => { if (e.key === 'theme') showTheme(e.newValue); });
   </script>
 </head>

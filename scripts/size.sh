@@ -3,9 +3,9 @@
 set -euo pipefail
 # 250 at M2; M3-M4 features took it to 292; M5 cut 19 KB and spent 9 KB on the
 # instant-start cache; M7 slash commands and bot badges added 6 KB; the invite sign-up flow and notification clicks 3 KB;
-# the AI agents dialog 18 KB. A nightly
+# the AI agents dialog 18 KB; @name suggestions 4 KB; phone fixes under 1 KB. A nightly
 # build-std release build is ~10% smaller (docs/ROADMAP.md, M5).
-budget_kb=${WEB_BUDGET_KB:-315}
+budget_kb=${WEB_BUDGET_KB:-320}
 cd "$(dirname "$0")/../web/dist"
 total=0
 for f in *.wasm.gz *.js.gz *.css.gz; do

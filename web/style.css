@@ -470,6 +470,7 @@ img.avatar { object-fit: cover; }
   .modal { max-height: 100%; }
 }
 @media (max-width: 640px), (pointer: coarse) {
+  .new kbd { display: none; }
   .conv.channel { min-height: 44px; }
   .msg-actions { top: -24px; }
   /* The open picker needs the row: keep only the button that closes it. */
