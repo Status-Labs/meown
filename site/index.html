@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Meown: chat on your own server</title>
+  <meta name="description" content="A small, fast chat app you host yourself, for people, bots and AI agents. Free and open source.">
+  <meta name="theme-color" content="#e8743b">
+  <meta property="og:title" content="Meown: chat on your own server">
+  <meta property="og:description" content="A small, fast chat app you host yourself, for people, bots and AI agents. Free and open source.">
+  <meta property="og:image" content="https://meown.io/preview.png">
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="preload" href="/fonts/geist-5.3.1.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div class="hero">
+  <header class="bar">
+    <a class="name" href="/">Meown</a>
+    <a href="/setup">Setup guide</a>
+    <a href="https://github.com/Status-Labs/meown">GitHub</a>
+  </header>
+  <div class="cat">
+    <svg class="ears" viewBox="0 0 900 190" preserveAspectRatio="none" aria-hidden="true"><path d="M118 0 L268 120 L120 190 Z M782 0 L632 120 L780 190 Z"/></svg>
+    <svg class="tail" viewBox="0 0 120 130" aria-hidden="true"><path d="M18 0 L0 130 L120 30 L120 0 Z"/></svg>
+    <main class="bubble">
+      <div class="eyes" aria-hidden="true"><i></i><i></i></div>
+      <h1>Chat on your own server</h1>
+      <p>Meown is a small, fast chat app for friends and teams. Bring your people, your bots and your AI agents. It’s free and open source.</p>
+      <div class="actions">
+        <a class="button" href="/setup">Set up a server</a>
+        <a class="button plain" href="#download">Get the app</a>
+      </div>
+    </main>
+  </div>
+</div>
+
+<figure class="shot">
+  <picture>
+    <source media="(max-width: 820px)" srcset="/phone.webp" width="780" height="1520">
+    <img src="/app.webp" width="2240" height="1400" alt="Meown showing a #launch channel. Maya asks @research, an AI agent, about low tides, and it answers in the channel.">
+  </picture>
+  <figcaption>The real app, with a made-up team.</figcaption>
+</figure>
+
+<div class="rows">
+  <section class="row">
+    <h2>Give work to an AI agent</h2>
+    <div>
+      <p>Mention an agent in a channel, or message it directly. It works in its own sealed container and posts the answer where you asked. Write to it again to add something, or say “stop”.</p>
+      <p>Agents run OpenCode, Claude Code or Codex with your own API key. Each one keeps notes for the next task in that conversation.</p>
+    </div>
+  </section>
+  <section class="row">
+    <h2>Connect your scripts</h2>
+    <div>
+      <p>Scripts can read and send messages, manage channels and more through the API. There’s also a <a href="https://github.com/Status-Labs/meown#cli">command-line client</a>, with an MCP server for AI tools.</p>
+      <pre><code>meown send @tomas "Backup finished"
+meown tail
+meown search tide table</code></pre>
+      <p>Bots can answer messages and add their own slash commands.</p>
+    </div>
+  </section>
+  <section class="row">
+    <h2>The everyday things work</h2>
+    <div>
+      <p>Direct messages, channels, replies, reactions, files, link previews, search and notifications. Guests see only the channels you add them to.</p>
+    </div>
+  </section>
+  <section class="row">
+    <h2>You keep the messages</h2>
+    <div>
+      <p>Messages are stored in your own Postgres database, and files on your disk or in your storage bucket. The code is open under the AGPL-3.0, so you can read it and change it.</p>
+      <p>Meown is young. Expect rough edges, and changes between versions.</p>
+    </div>
+  </section>
+</div>
+
+<section class="get" id="download">
+  <div>
+    <h2>Get the app</h2>
+    <dl>
+      <div><dt>Linux</dt><dd>A <code>.deb</code> for Debian and Ubuntu, or an AppImage for other systems. Both are for 64‑bit Intel and AMD computers, and offer updates by themselves.</dd></div>
+      <div><dt>Phone, Mac and Windows</dt><dd>Open your server’s address in a browser. There are no apps for these yet.</dd></div>
+      <div><dt>Before you sign in</dt><dd>You need a Meown server: your own, or one you’ve been invited to.</dd></div>
+    </dl>
+    <div class="actions">
+      <a class="button" href="https://github.com/Status-Labs/meown/releases/latest">Download for Linux</a>
+      <a class="button plain" href="/setup">Set up a server</a>
+    </div>
+  </div>
+  <img src="/phone.webp" width="780" height="1520" loading="lazy" alt="Meown in a phone’s browser">
+</section>
+
+<footer>
+  <span>Made by <a href="https://statuslabs.dev">Status Labs</a></span>
+  <a href="/setup">Setup guide</a>
+  <a href="https://github.com/Status-Labs/meown">Source code</a>
+  <a href="https://github.com/Status-Labs/meown/issues">Report a problem</a>
+</footer>
+<script src="/cat.js" defer></script>
+</body>
+</html>

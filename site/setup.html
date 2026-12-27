@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Set up Meown</title>
+  <meta name="description" content="How to try Meown on your computer, put it on a server, install the desktop app and add AI agents.">
+  <meta name="theme-color" content="#e8743b">
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="preload" href="/fonts/geist-5.3.1.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div class="guide-top">
+  <header class="bar">
+    <a class="name" href="/">Meown</a>
+    <a href="/setup" aria-current="page">Setup guide</a>
+    <a href="https://github.com/Status-Labs/meown">GitHub</a>
+  </header>
+  <div>
+    <h1>Set up Meown</h1>
+    <p>If someone invited you, open their link and choose a username. You only need the desktop app section, if that. The rest is for running your own server.</p>
+  </div>
+</div>
+<div class="guide">
+  <nav aria-label="On this page">
+    <a href="#try">Try it on your computer</a>
+    <a href="#server">Put it on a server</a>
+    <a href="#people">Invite people</a>
+    <a href="#desktop">Install the desktop app</a>
+    <a href="#agents">Add AI agents</a>
+    <a href="#updates">Update and back up</a>
+  </nav>
+  <main>
+    <section id="try">
+      <h2>Try it on your computer</h2>
+      <p>You need Git, Make, Go, Podman or Docker, and Rust. Add two tools to Rust:</p>
+      <pre><code>rustup target add wasm32-unknown-unknown
+cargo install trunk --locked</code></pre>
+      <p>Then build Meown and start it:</p>
+      <pre><code>git clone https://github.com/Status-Labs/meown
+cd meown
+make db       # starts Postgres
+make web      # builds the web app
+make server   # starts Meown</code></pre>
+      <p>Open <code>http://localhost:8080</code> and create an account. The first build takes a few minutes.</p>
+    </section>
+
+    <section id="server">
+      <h2>Put it on a server</h2>
+      <p>You need a server and a domain name that points to it.</p>
+      <h3>On NixOS</h3>
+      <p>This is how we run it. Add Meown to your flake’s inputs:</p>
+      <pre><code>meown.url = "github:Status-Labs/meown";</code></pre>
+      <p>Then turn it on in the server’s configuration:</p>
+      <pre><code>{
+  imports = [ inputs.meown.nixosModules.meown ];
+  services.meown = {
+    enable = true;
+    domain = "chat.example.com";
+  };
+}</code></pre>
+      <p>That sets up Postgres, HTTPS and Meown. Only people with an invite can sign up, so make the first account yourself. It asks for a password:</p>
+      <pre><code>sudo meown-admin adduser maya "Maya Lindqvist"</code></pre>
+      <h3>On other systems</h3>
+      <p>Build the server and the web app from the source, and run them behind a proxy that handles HTTPS, such as Caddy. You also need a Postgres database.</p>
+      <pre><code>make web
+cd server &amp;&amp; go build -o ../bin/meown-server ./cmd/meown-server &amp;&amp; cd ..
+
+export MEOWN_DATABASE_URL="postgres://user:password@localhost/meown"
+export MEOWN_ADDR=127.0.0.1:8080
+export MEOWN_WEB_DIR=web/dist
+export MEOWN_DATA_DIR=/var/lib/meown
+export MEOWN_SIGNUP=invite
+export MEOWN_TRUST_PROXY=1
+bin/meown-server adduser maya "Maya Lindqvist"
+bin/meown-server</code></pre>
+      <p>The README lists <a href="https://github.com/Status-Labs/meown#server-settings">every setting</a>, including how to keep files in a storage bucket.</p>
+    </section>
+
+    <section id="people">
+      <h2>Invite people</h2>
+      <ol>
+        <li>Sign in and choose <b>New workspace</b>.</li>
+        <li>Click the envelope next to the workspace’s name.</li>
+        <li>Create a link and send it. It works for 7 days.</li>
+      </ol>
+      <p>A member sees every public channel. A guest sees only the channels you pick for them.</p>
+    </section>
+
+    <section id="desktop">
+      <h2>Install the desktop app</h2>
+      <p>The app is for Linux on 64-bit Intel and AMD computers. On anything else, open your server’s address in a browser.</p>
+      <p><a href="https://github.com/Status-Labs/meown/releases/latest">Download the newest version</a>, then:</p>
+      <h3>Debian and Ubuntu</h3>
+      <pre><code>sudo apt install ~/Downloads/Meown_*_amd64.deb</code></pre>
+      <h3>Other systems</h3>
+      <pre><code>chmod +x ~/Downloads/Meown_*_amd64.AppImage
+~/Downloads/Meown_*_amd64.AppImage</code></pre>
+      <p>On the sign-in screen, put your server’s address in <b>Server</b>, such as <code>https://chat.example.com</code>. When there’s a new version, the app offers to install it.</p>
+      <p>Closing the window keeps Meown in the tray, so notifications still arrive. Press Ctrl+Q to quit.</p>
+    </section>
+
+    <section id="agents">
+      <h2>Add AI agents</h2>
+      <p>Agents run commands on their own, so give them a separate server. That server collects tasks from Meown, and needs no public address.</p>
+      <ol>
+        <li>Make a token with <code>openssl rand -hex 32</code>.</li>
+        <li>Give it to the Meown server as <code>MEOWN_RUNNER_TOKEN</code>, and restart Meown.</li>
+        <li>Set up the runner on the other server with the same token. Follow the <a href="https://github.com/Status-Labs/meown/blob/main/agents/README.md#run-it">runner instructions</a>.</li>
+        <li>In Meown, click the robot next to the workspace’s name. Choose an agent and a model, and add your API key.</li>
+        <li>Message the agent, or mention it in a channel it’s in.</li>
+      </ol>
+      <p>Your model provider charges for what agents do, and receives what they read. Set a spending limit on the API key.</p>
+    </section>
+
+    <section id="updates">
+      <h2>Update and back up</h2>
+      <p>To update on NixOS, run <code>nix flake update meown</code> and rebuild. Elsewhere, pull the new code, build it again and restart. Meown updates its own database when it starts, so back up first.</p>
+      <p>Back up these two things:</p>
+      <ul>
+        <li>The Postgres database, which has the messages and accounts.</li>
+        <li><code>/var/lib/meown</code>, which has the files and the server’s secret. Without that secret, agents’ API keys have to be entered again.</li>
+      </ul>
+      <p>If something doesn’t work, <a href="https://github.com/Status-Labs/meown/issues">open an issue on GitHub</a>.</p>
+    </section>
+  </main>
+</div>
+<footer>
+  <span>Made by <a href="https://statuslabs.dev">Status Labs</a></span>
+  <a href="/">About Meown</a>
+  <a href="https://github.com/Status-Labs/meown">Source code</a>
+</footer>
+</body>
+</html>
