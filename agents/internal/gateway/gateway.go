@@ -1,8 +1,9 @@
 // Package gateway is an agent container's only way out. Each task has its own gateway on its own
-// unix socket, and it does two things:
+// unix socket, and it does three things:
 //
 //   - requests to /model/... go to the task's model provider, with the real API key added here,
 //     so the key never enters the container;
+//   - requests to /mcp/<name> go to that connection's MCP server, with its token added the same way;
 //   - everything else is an ordinary web proxy that only reaches public addresses.
 package gateway
 
@@ -59,15 +60,24 @@ func (p Provider) allows(method, path string) bool {
 	return false
 }
 
+// Connection is another app's MCP server that the agent may use.
+type Connection struct {
+	Name  string `json:"name"`
+	URL   string `json:"url"`
+	Token string `json:"token"` // empty if it needs none
+}
+
 type Gateway struct {
 	provider Provider
 	log      *slog.Logger
 	model    *httputil.ReverseProxy
+	apps     map[string]http.Handler
 	web      *http.Transport
 	dial     func(ctx context.Context, network, addr string) (net.Conn, error)
 }
 
-func New(p Provider, key string, log *slog.Logger) (*Gateway, error) {
+// New makes a gateway for one task. private lets connections use private addresses, for tests.
+func New(p Provider, key string, conns []Connection, private bool, log *slog.Logger) (*Gateway, error) {
 	base, err := url.Parse(p.Base)
 	if err != nil {
 		return nil, err
@@ -77,7 +87,15 @@ func New(p Provider, key string, log *slog.Logger) (*Gateway, error) {
 	}
 	d := &net.Dialer{Timeout: 15 * time.Second, Control: publicOnly}
 	g := &Gateway{provider: p, log: log, dial: d.DialContext}
-	g.web = &http.Transport{DialContext: d.DialContext, IdleConnTimeout: 90 * time.Second}
+	g.web = &http.Transport{DialContext: d.DialContext, IdleConnTimeout: 90 * time.Second, TLSHandshakeTimeout: 15 * time.Second}
+	g.apps = map[string]http.Handler{}
+	for _, c := range conns {
+		h, err := g.app(c, private)
+		if err != nil {
+			return nil, err
+		}
+		g.apps[c.Name] = h
+	}
 	g.model = &httputil.ReverseProxy{
 		FlushInterval: -1, // models stream their answers
 		Rewrite: func(r *httputil.ProxyRequest) {
@@ -100,6 +118,39 @@ func New(p Provider, key string, log *slog.Logger) (*Gateway, error) {
 	return g, nil
 }
 
+// app forwards to one connection. Only its exact address can be used: MCP needs no other, and the
+// token may open more of the app than that.
+func (g *Gateway) app(c Connection, private bool) (http.Handler, error) {
+	to, err := url.Parse(c.URL)
+	if err != nil || to.Host == "" || to.Scheme != "https" && !private {
+		return nil, fmt.Errorf("%s needs an https:// address", c.Name)
+	}
+	tr := g.web
+	if private {
+		tr = &http.Transport{}
+	}
+	return &httputil.ReverseProxy{
+		Transport:     tr,
+		FlushInterval: -1, // answers can be event streams
+		Rewrite: func(r *httputil.ProxyRequest) {
+			u := *to
+			r.Out.URL, r.Out.Host = &u, to.Host
+			for _, h := range []string{"Authorization", "X-Api-Key", "Cookie", "Proxy-Authorization"} {
+				r.Out.Header.Del(h)
+			}
+			if c.Token != "" {
+				bearer(r.Out.Header, c.Token)
+			}
+		},
+		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+			if r.Context().Err() == nil {
+				g.log.Warn("connection failed", "name", c.Name, "err", err)
+			}
+			g.refuse(w, c.Name, err)
+		},
+	}, nil
+}
+
 func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.Method == http.MethodConnect:
@@ -114,6 +165,12 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		g.model.ServeHTTP(w, r)
+	case strings.HasPrefix(r.URL.Path, "/mcp/"):
+		if h := g.apps[strings.TrimPrefix(r.URL.Path, "/mcp/")]; h != nil {
+			h.ServeHTTP(w, r)
+			return
+		}
+		http.NotFound(w, r)
 	default:
 		http.NotFound(w, r)
 	}

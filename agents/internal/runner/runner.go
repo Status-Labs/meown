@@ -30,7 +30,8 @@ type Config struct {
 	Model        string
 	Key          string // the provider's API key; stays in this process
 	Instructions string
-	Dir          string // the task's folder: its files and the agent's home, kept afterwards
+	Connections  []gateway.Connection // other apps it can use; their tokens stay here too
+	Dir          string               // the task's folder: its files and the agent's home, kept afterwards
 
 	Podman  string // default "podman"
 	Runtime string // OCI runtime, such as a path to runsc; empty: podman's default
@@ -103,8 +104,12 @@ func Start(ctx context.Context, cfg Config) (*Task, error) {
 			return nil, err
 		}
 	}
+	var apps []string
+	for _, c := range cfg.Connections {
+		apps = append(apps, c.Name)
+	}
 	if agent.files != nil {
-		if err := writeFiles(home, agent.files(cfg.Provider, cfg.Model)); err != nil {
+		if err := writeFiles(home, agent.files(cfg.Provider, cfg.Model, apps)); err != nil {
 			return nil, err
 		}
 	}
@@ -209,7 +214,7 @@ func (t *Task) serveGateway() error {
 		return fmt.Errorf("unknown provider %q", t.cfg.Provider)
 	}
 	p.Base = or(t.cfg.BaseURL, p.Base)
-	g, err := gateway.New(p, t.cfg.Key, t.cfg.Log)
+	g, err := gateway.New(p, t.cfg.Key, t.cfg.Connections, t.cfg.BaseURL != "", t.cfg.Log)
 	if err != nil {
 		return err
 	}
@@ -240,6 +245,11 @@ func (t *Task) open(ctx context.Context) error {
 		return fmt.Errorf("the agent speaks ACP version %d, not %d", init.ProtocolVersion, acp.ProtocolVersionNumber)
 	}
 	req := acp.NewSessionRequest{Cwd: "/workspace", McpServers: []acp.McpServer{}}
+	if !Agents[t.cfg.Agent].appsInFiles {
+		for _, c := range t.cfg.Connections {
+			req.McpServers = append(req.McpServers, acp.McpServer{Http: &acp.McpServerHttpInline{Type: "http", Name: c.Name, Url: appURL(c.Name), Headers: []acp.HttpHeader{}}})
+		}
+	}
 	if s := t.cfg.Instructions; s != "" {
 		if init.AgentCapabilities.SessionCapabilities.SystemPrompt != nil {
 			req.SystemPrompt = &acp.SystemPrompt{Mode: acp.SystemPromptModeAppend, Content: []acp.ContentBlock{acp.TextBlock(s)}}

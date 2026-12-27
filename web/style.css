@@ -503,3 +503,6 @@ img.avatar { object-fit: cover; }
 }
 .removed summary { cursor: pointer; padding: 8px 0; color: var(--muted); }
 .removed p { margin: 0 0 10px; white-space: pre-line; }
+.connection { display: grid; grid-template-columns: 1fr 1fr var(--icon); gap: 6px; align-items: center; padding-bottom: 10px; }
+.connection input[name=conn_url] { grid-area: 1 / 2 / 2 / 4; }
+.connection input[name=conn_token] { grid-area: 2 / 1 / 3 / 3; }

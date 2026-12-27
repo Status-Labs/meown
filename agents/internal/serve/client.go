@@ -12,6 +12,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"meown/agents/internal/gateway"
 )
 
 // errGone means the task isn't ours any more: it ended, or the agent was removed.
@@ -49,18 +51,19 @@ type input struct {
 }
 
 type task struct {
-	ID               int64   `json:"id"`
-	BotID            int64   `json:"bot_id"`
-	ConversationID   int64   `json:"conversation_id"`
-	Username         string  `json:"username"`
-	Agent            string  `json:"agent"`
-	Provider         string  `json:"provider"`
-	Model            string  `json:"model"`
-	Instructions     string  `json:"instructions"`
-	TimeLimitMinutes int     `json:"time_limit_minutes"`
-	APIKey           string  `json:"api_key"`
-	Context          string  `json:"context"`
-	Inputs           []input `json:"inputs"`
+	ID               int64                `json:"id"`
+	BotID            int64                `json:"bot_id"`
+	ConversationID   int64                `json:"conversation_id"`
+	Username         string               `json:"username"`
+	Agent            string               `json:"agent"`
+	Provider         string               `json:"provider"`
+	Model            string               `json:"model"`
+	Instructions     string               `json:"instructions"`
+	TimeLimitMinutes int                  `json:"time_limit_minutes"`
+	APIKey           string               `json:"api_key"`
+	Context          string               `json:"context"`
+	Inputs           []input              `json:"inputs"`
+	Connections      []gateway.Connection `json:"connections"`
 }
 
 type obj = map[string]any

@@ -158,12 +158,34 @@ fn AgentForm(ws: i64, agent: Option<Agent>, done: Callback<()>) -> impl IntoView
             <label class="check"><input type="checkbox" name="channel" value=c.id.to_string() /><span>{crate::channel_label(&c)}</span></label>
         }.into_any())
         .collect();
+    // One row for each connection, with a number to tell them apart as rows come and go.
+    let rows = RwSignal::new(old.as_ref().map(|a| a.connections.clone()).unwrap_or_default().into_iter().map(Some).enumerate().collect::<Vec<_>>());
+    let next = StoredValue::new(100);
+    let connection = move |(n, c): (usize, Option<api::Connection>)| {
+        let (name, url, key) = c.map_or_else(|| (String::new(), String::new(), "Token".into()), |c| {
+            let key = if c.token_hint.is_empty() { "Keep as it is".into() } else { format!("Keep the token (…{})", c.token_hint) };
+            (c.name, c.url, key)
+        });
+        view! {
+            <div class="connection">
+                {input("conn_name", "32", "Name, like shyup".into(), name)}
+                {input("conn_url", "500", "https://shyup.dev/mcp".into(), url)}
+                <input name="conn_token" type="password" autocomplete="new-password" placeholder=key />
+                <button type="button" class="icon i-close" title="Remove connection" on:click=move |_| rows.update(|r| r.retain(|x| x.0 != n))></button>
+            </div>
+        }.into_any()
+    };
     let submit = move |e: ev::SubmitEvent| {
         e.prevent_default();
         let (Some(token), Some(form)) = (state.token(), form.get_untracked()) else { return };
         let Ok(data) = web_sys::FormData::new_with_form(&form) else { return };
         let text = |name: &str| data.get(name).as_string().unwrap_or_default();
+        let all = |name: &str| data.get_all(name).iter().map(|v| v.as_string().unwrap_or_default()).collect::<Vec<_>>();
+        let (names, urls, tokens) = (all("conn_name"), all("conn_url"), all("conn_token"));
+        let connections: Vec<_> = (0..names.len()).filter(|&i| !names[i].is_empty() || !urls[i].is_empty())
+            .map(|i| serde_json::json!({ "name": names[i], "url": urls[i], "token": tokens[i] })).collect();
         let body = serde_json::json!({
+            "connections": connections,
             "username": text("username"), "display_name": text("name"), "agent": text("agent"), "provider": text("provider"),
             "model": text("model"), "instructions": text("instructions"), "api_key": text("key"),
             "time_limit_minutes": text("limit").parse::<u32>().unwrap_or(60),
@@ -237,6 +259,14 @@ fn AgentForm(ws: i64, agent: Option<Agent>, done: Callback<()>) -> impl IntoView
                 {field("Instructions (optional)", view! {
                     <textarea name="instructions" rows="3" maxlength="8000" placeholder="What it's for, and how it should answer">{instructions}</textarea>
                 }.into_any())}
+                <div class="field">"Connected apps (optional)"
+                    <For each=move || rows.get() key=|r| r.0 children=connection/>
+                    <button type="button" class="ghost" on:click=move |_| {
+                        next.update_value(|n| *n += 1);
+                        rows.update(|r| r.push((next.get_value(), None)));
+                    }>"Connect an app"</button>
+                    <span class="muted small">"For apps with an MCP server, like Shyup. Everyone who can give this agent tasks can use the app through it."</span>
+                </div>
                 {field("Stop a task after", select("limit", LIMITS.map(|l| (l.0.to_string(), l.1)).into(), limit.to_string(), |_| ()))}
                 {(!channels.is_empty()).then(|| view! {
                     <div class="field">"Add to channels"
