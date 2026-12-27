@@ -81,6 +81,12 @@
           meta.license = pkgs.lib.licenses.agpl3Only;
         };
 
+        # The public site, https://meown.io: static files. /setup is setup.html.
+        meown-site = pkgs.runCommand "meown-site" { } ''
+          cp -r --no-preserve=mode ${./site} $out
+          cp -r ${./web/fonts} $out/fonts
+        '';
+
         default = meown-server;
       });
 
