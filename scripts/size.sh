@@ -6,9 +6,9 @@ set -euo pipefail
 # the AI agents dialog 18 KB; @name suggestions 4 KB; phone fixes under 1 KB; links and
 # their previews 4 KB; past members and removed agents 4 KB;
 # connected apps 6 KB; projects and tasks 53 KB;
-# watching and stopping agents 8 KB. A nightly
+# watching and stopping agents 15 KB. A nightly
 # build-std release build is ~10% smaller (docs/ROADMAP.md, M5).
-budget_kb=${WEB_BUDGET_KB:-393}
+budget_kb=${WEB_BUDGET_KB:-400}
 cd "$(dirname "$0")/../web/dist"
 total=0
 for f in *.wasm.gz *.js.gz *.css.gz; do
