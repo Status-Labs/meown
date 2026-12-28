@@ -1,6 +1,7 @@
 mod api;
 mod agents;
 mod dialogs;
+mod projects;
 mod state;
 
 use leptos::ev;
@@ -223,11 +224,11 @@ fn Chat() -> impl IntoView {
         <div class="app">
             <Sidebar switcher/>
             <Show when=move || state.selected.with(Option::is_some)
-                fallback=move || view! {
+                fallback=move || if let Some(id) = state.board.get() { view! { <projects::Board id/> }.into_any() } else { view! {
                     <section class="empty">
                         <p>"Pick a conversation, or start one with " <kbd>"Ctrl"</kbd> " " <kbd>"K"</kbd></p>
                     </section>
-                }>
+                }.into_any() }>
                 <ConversationView/>
             </Show>
             <Show when=move || switcher.get()>
@@ -263,10 +264,10 @@ fn Sidebar(switcher: RwSignal<bool>) -> impl IntoView {
                 "New message" <kbd>"Ctrl K"</kbd>
             </button>
             <nav>
-                <Show when=move || state.convs.with(|cs| cs.iter().any(|c| !c.is_channel()))>
+                <Show when=move || state.convs.with(|cs| cs.iter().any(|c| c.is_dm()))>
                     <div class="section">"Direct messages"</div>
                 </Show>
-                <For each=move || state.convs.with(|cs| cs.iter().filter(|c| !c.is_channel()).cloned().collect::<Vec<_>>())
+                <For each=move || state.convs.with(|cs| cs.iter().filter(|c| c.is_dm()).cloned().collect::<Vec<_>>())
                     key=|c| (c.id, c.last_message.as_ref().map(|m| m.id),
                         c.members.iter().map(|u| (u.display_name.clone(), u.avatar.clone())).collect::<Vec<_>>()) let:c>
                     <ConvItem conv=c/>
@@ -299,6 +300,8 @@ fn WorkspaceSection(ws: api::Workspace) -> impl IntoView {
                     <button class="icon i-plus" title="New channel" on:click=move |_| dialog.set(Some(Dialog::NewChannel(id)))></button>
                     <button class="icon i-people" title="People" on:click=move |_| dialog.set(Some(Dialog::Members(id)))></button>
                     <button class="icon i-agent" title="AI agents" on:click=move |_| dialog.set(Some(Dialog::Agents(id)))></button>
+                    <button class="icon i-board" title="New project" hidden=move || projects::any(state, id)
+                        on:click=move |_| dialog.set(Some(Dialog::Project(id, None)))></button>
                 })}
                 {owner.then(|| view! {
                     <button class="icon i-mail" title="Invite people" on:click=move |_| dialog.set(Some(Dialog::Invite(id)))></button>
@@ -308,6 +311,7 @@ fn WorkspaceSection(ws: api::Workspace) -> impl IntoView {
         <For each=move || state.channels(id) key=|c| (c.id, c.name.clone(), c.private, c.has_guests, c.last_message.as_ref().map(|m| m.id)) let:c>
             <ConvItem conv=c/>
         </For>
+        {(!guest).then(|| view! { <projects::Section ws=id/> })}
     }
 }
 
@@ -390,7 +394,7 @@ fn ConversationView() -> impl IntoView {
         state.convs.with(|cs| cs.iter().find(|c| c.id == id).cloned())
     };
     // A direct message with a bot that was removed: there's nobody to write to.
-    let no_reply = Memo::new(move |_| conv().is_some_and(|c| !c.is_channel() && c.members.len() < 2));
+    let no_reply = Memo::new(move |_| conv().is_some_and(|c| c.is_dm() && c.members.len() < 2));
     let dialog = expect_context::<AppState>().dialog;
 
     // Rows with a flag for whether to show the author header (grouping messages within 5 minutes).
@@ -508,7 +512,7 @@ fn ConversationView() -> impl IntoView {
         let q = q.to_lowercase();
         let me = state.me();
         let mut list: Vec<User> = vec![];
-        let members = conv().map(|c| c.members).unwrap_or_default();
+        let members = conv().map(|c| if c.is_task() { projects::people(state, projects::project(state, &c)) } else { c.members }).unwrap_or_default();
         // Usernames first, then any word of a display name.
         for by_name in [false, true] {
             for u in &members {
@@ -594,7 +598,7 @@ fn ConversationView() -> impl IntoView {
     };
 
     view! {
-        <section class="conversation" class:dragging=move || dragging.get()
+        <section class="conversation" class:task=move || conv().is_some_and(|c| c.is_task()) class:dragging=move || dragging.get()
             on:dragenter=move |e: ev::DragEvent| {
                 if has_files(&e) {
                     e.prevent_default();
@@ -619,7 +623,15 @@ fn ConversationView() -> impl IntoView {
             <div class="drop-hint">"Drop files to attach"</div>
             <header>
                 <button class="icon back i-back" title="Back" on:click=move |_| state.selected.set(None)></button>
-                {move || conv().map(|c| if c.is_channel() {
+                {move || conv().map(|c| if c.is_task() {
+                    let project = projects::project(state, &c).map(|p| p.name);
+                    view! {
+                        <div class="grow">
+                            <div class="name">{c.name}</div>
+                            <div class="muted small">{project}</div>
+                        </div>
+                    }.into_any()
+                } else if c.is_channel() {
                     let n = c.members.len();
                     let guest = state.workspaces.with(|ws| ws.iter().any(|w| Some(w.id) == c.workspace_id && w.role == "guest"));
                     let id = c.id;
@@ -660,7 +672,9 @@ fn ConversationView() -> impl IntoView {
                 </Show>
                 <Show when=move || !loading() && rows().is_empty()>
                     <div class="start">
-                        {move || conv().map(|c| if c.is_channel() {
+                        {move || conv().map(|c| if c.is_task() {
+                            "Comments go here. Mention an AI agent to have it help.".into_any()
+                        } else if c.is_channel() {
                             with_lock(format!("This is the start of {}.", channel_label(&c)))
                         } else {
                             format!("This is the start of your conversation with {}.", other_member(&c, state.me()).display_name).into_any()
@@ -746,7 +760,9 @@ fn ConversationView() -> impl IntoView {
                             add_list(files);
                         }
                     }
-                    placeholder=move || conv().map(|c| if c.is_channel() {
+                    placeholder=move || conv().map(|c| if c.is_task() {
+                        "Comment".into()
+                    } else if c.is_channel() {
                         format!("Message #{}", c.name.unwrap_or_default())
                     } else {
                         format!("Message {}", other_member(&c, state.me()).display_name)
@@ -813,6 +829,7 @@ fn ConversationView() -> impl IntoView {
                 }>{move || if queued.get() { "Uploading…" } else { "Send" }}</button>
                 </div>
             </form>
+            {move || conv().filter(|c| c.is_task()).map(|c| c.id).map(|conv| view! { <projects::TaskPanel conv/> })}
         </section>
     }
 }
@@ -830,11 +847,14 @@ fn mention_at(text: &str, caret: usize) -> Option<(String, String)> {
 /// Quick reactions offered on hover. A full picker would cost bundle size for little gain.
 const QUICK_EMOJI: [&str; 6] = ["👍", "❤️", "😂", "🎉", "😮", "🙏"];
 
-/// Someone in your conversations, and whether they're gone from all of them.
+/// Someone in your conversations or projects, and whether they're gone from all of them.
 fn person(state: AppState, id: i64) -> Option<(User, bool)> {
     state.convs.with(|cs| {
         let find = |gone: bool| cs.iter().flat_map(|c| if gone { &c.former_members } else { &c.members }).find(|u| u.id == id);
-        find(false).map(|u| (u.clone(), false)).or_else(|| find(true).map(|u| (u.clone(), true)))
+        // Someone may comment on an open task before its list of members is loaded again.
+        let in_projects = || state.projects.with(|ps| ps.iter().flat_map(|p| &p.bots).find(|u| u.id == id).cloned())
+            .or_else(|| state.people.with(|p| p.1.iter().find(|u| u.id == id).cloned()));
+        find(false).cloned().or_else(in_projects).map(|u| (u, false)).or_else(|| find(true).map(|u| (u.clone(), true)))
     })
 }
 
@@ -900,7 +920,7 @@ fn MessageRow(msg: UiMessage, head: bool) -> impl IntoView {
                     let body = body.clone();
                     let edited = msg.edited;
                     move || (!body.is_empty()).then(|| view! {
-                        <div class="text">{linkify(&body)}{edited.then(|| view! { <span class="edited">" (edited)"</span> })}</div>
+                        <div class="text">{linkify(state, &body)}{edited.then(|| view! { <span class="edited">" (edited)"</span> })}</div>
                     })
                 }>
                     <MessageEditor conv id=id.unwrap_or(0) body=body.clone()/>
@@ -951,6 +971,8 @@ fn MessageRow(msg: UiMessage, head: bool) -> impl IntoView {
                                         let _ = t.unchecked_into::<web_sys::HtmlElement>().focus();
                                     }
                                 }></button>
+                                <button class="icon i-board" title="Make a task" hidden=move || state.projects.with(Vec::is_empty)
+                                    on:click=move |_| state.dialog.set(projects::from_message(state, conv, i).map(Dialog::NewTask))></button>
                                 {mine.then(|| view! {
                                     <button class="icon i-edit" title="Edit" on:click=move |_| state.editing.set(Some(i))></button>
                                 })}
@@ -1010,7 +1032,7 @@ fn MessageEditor(conv: i64, id: i64, body: String) -> impl IntoView {
 
 /// Message text with its web links made clickable. The server finds the link to preview the same
 /// way (server/internal/preview).
-fn linkify(body: &str) -> Vec<AnyView> {
+pub fn linkify(state: AppState, body: &str) -> Vec<AnyView> {
     let mut out = vec![];
     let (mut rest, mut from) = (body, 0);
     while let Some(at) = rest[from..].find("http").map(|i| i + from) {
@@ -1024,12 +1046,12 @@ fn linkify(body: &str) -> Vec<AnyView> {
             from = at + 4;
             continue;
         }
-        out.push(rest[..at].to_string().into_any());
+        projects::link_refs(state, &rest[..at], &mut out);
         out.push(view! { <a href=url.to_string() target="_blank" rel="noopener noreferrer">{url.to_string()}</a> }.into_any());
         rest = &tail[url.len()..];
         from = 0;
     }
-    out.push(rest.to_string().into_any());
+    projects::link_refs(state, rest, &mut out);
     out
 }
 

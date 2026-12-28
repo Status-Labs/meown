@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use wasm_bindgen::{closure::Closure, JsCast};
 use web_sys::{MessageEvent, WebSocket};
 
-use crate::api::{self, ApiError, Attachment, CommandInfo, Conversation, Message, Reaction, ReplyRef, Session, User, Workspace};
+use crate::api::{self, ApiError, Attachment, CommandInfo, Conversation, Message, Project, Reaction, ReplyRef, Session, Task, User, Workspace};
 
 /// How long a "typing" signal lasts without a refresh.
 const TYPING_MS: f64 = 6000.0;
@@ -137,6 +137,13 @@ pub struct AppState {
     pub commands: RwSignal<(i64, Vec<CommandInfo>)>,
     /// A failed slash command, shown above the composer: (conversation, message).
     pub command_error: RwSignal<Option<(i64, String)>>,
+    pub projects: RwSignal<Vec<Project>>,
+    /// The project whose board is open, also behind an open task.
+    pub board: RwSignal<Option<i64>>,
+    /// Tasks of the projects opened so far, in board order.
+    pub tasks: RwSignal<HashMap<i64, Vec<Task>>>,
+    /// Owners and members of one workspace, who tasks can be given to.
+    pub people: RwSignal<(i64, Vec<User>)>,
     read_sent: StoredValue<HashMap<i64, i64>>,
     /// Conversations whose messages came from the cache and still need a server sync.
     stale: StoredValue<HashSet<i64>>,
@@ -189,6 +196,10 @@ impl AppState {
             highlight: RwSignal::new(None),
             commands: RwSignal::new((0, vec![])),
             command_error: RwSignal::new(None),
+            projects: RwSignal::new(vec![]),
+            board: RwSignal::new(None),
+            tasks: RwSignal::new(HashMap::new()),
+            people: RwSignal::new((0, vec![])),
             read_sent: StoredValue::new(HashMap::new()),
             stale: StoredValue::new(HashSet::new()),
             typing_sent: StoredValue::new(HashMap::new()),
@@ -314,6 +325,10 @@ impl AppState {
         self.convs.set(vec![]);
         self.workspaces.set(vec![]);
         self.selected.set(None);
+        self.projects.set(vec![]);
+        self.board.set(None);
+        self.tasks.set(HashMap::new());
+        self.people.set((0, vec![]));
         self.dialog.set(None);
         self.messages.set(HashMap::new());
         self.has_older.set(HashMap::new());
@@ -342,6 +357,7 @@ impl AppState {
 
     fn start(&self) {
         self.refresh_convs();
+        self.refresh_projects();
         self.refresh_presence();
         self.connect(0);
     }
@@ -362,8 +378,12 @@ impl AppState {
         spawn_local(async move {
             let (convs, wss) = (api::conversations(&token).await, api::workspaces(&token).await);
             match (convs, wss) {
-                (Ok(c), Ok(w)) => {
+                (Ok(mut c), Ok(w)) => {
                     let selected = s.selected.get_untracked();
+                    // An open task you don't follow isn't in the list.
+                    if !c.iter().any(|c| Some(c.id) == selected) {
+                        c.extend(s.convs.with_untracked(|cs| cs.iter().find(|c| Some(c.id) == selected && c.is_task()).cloned()));
+                    }
                     s.unread.set(
                         c.iter()
                             .filter(|c| Some(c.id) != selected)
@@ -417,6 +437,10 @@ impl AppState {
             cs.iter().filter(|c| c.workspace_id == Some(id)).map(|c| c.id).collect()
         });
         self.workspaces.update(|ws| ws.retain(|w| w.id != id));
+        if self.board.get_untracked().is_some_and(|b| self.projects.with_untracked(|p| p.iter().any(|p| p.id == b && p.workspace_id == id))) {
+            self.board.set(None);
+        }
+        self.projects.update(|p| p.retain(|p| p.workspace_id != id));
         self.convs.update(|cs| cs.retain(|c| c.workspace_id != Some(id)));
         self.messages.update(|m| m.retain(|k, _| !gone.contains(k)));
         self.unread.update(|u| u.retain(|k, _| !gone.contains(k)));
@@ -427,7 +451,7 @@ impl AppState {
 
     /// Conversation ids in sidebar order: DMs (most recent first), then each workspace's channels by name.
     pub fn sidebar_order(&self) -> Vec<i64> {
-        let mut out: Vec<i64> = self.convs.with(|cs| cs.iter().filter(|c| !c.is_channel()).map(|c| c.id).collect());
+        let mut out: Vec<i64> = self.convs.with(|cs| cs.iter().filter(|c| c.is_dm()).map(|c| c.id).collect());
         for w in self.workspaces.get() {
             out.extend(self.channels(w.id).into_iter().map(|c| c.id));
         }
@@ -437,7 +461,7 @@ impl AppState {
     /// A workspace's channels, sorted by name.
     pub fn channels(&self, ws: i64) -> Vec<Conversation> {
         let mut chans: Vec<Conversation> =
-            self.convs.with(|cs| cs.iter().filter(|c| c.workspace_id == Some(ws)).cloned().collect());
+            self.convs.with(|cs| cs.iter().filter(|c| c.workspace_id == Some(ws) && c.is_channel()).cloned().collect());
         chans.sort_by(|a, b| a.name.cmp(&b.name));
         chans
     }
@@ -521,7 +545,13 @@ impl AppState {
             "message.created" => parse(data).iter().for_each(|m| self.merge(m)),
             "message.updated" => parse(data).iter().for_each(|m| self.apply_update(m)),
             "conversation.created" | "conversation.updated" => parse(data).into_iter().for_each(|c| self.upsert_conv(c)),
-            "workspace.joined" => parse(data).into_iter().for_each(|w| self.upsert_workspace(w)),
+            "workspace.joined" => {
+                parse(data).into_iter().for_each(|w| self.upsert_workspace(w));
+                self.refresh_projects()
+            }
+            "task.message" => parse(data).iter().for_each(|m| { self.add_message(m); }),
+            "task.updated" => parse(data).into_iter().for_each(|t| self.upsert_task(t)),
+            "project.updated" => parse(data).into_iter().for_each(|p| self.upsert_project(p)),
             "user.updated" => parse(data).into_iter().for_each(|u| self.update_user(u)),
             "workspace.left" => self.drop_workspace(ids().workspace_id),
             "message.deleted" => {
@@ -566,6 +596,12 @@ impl AppState {
     /// edits and deletes in the most recent page.
     fn catch_up(&self) {
         self.refresh_convs();
+        self.refresh_projects();
+        let open = self.board.get_untracked();
+        self.tasks.update(|t| t.retain(|p, _| Some(*p) == open));
+        if let Some(p) = open {
+            self.load_tasks(p);
+        }
         self.refresh_presence();
         let Some(token) = self.token() else { return };
         let loaded: Vec<i64> = self.messages.with_untracked(|m| m.keys().copied().collect());
@@ -622,8 +658,8 @@ impl AppState {
         }
     }
 
-    /// Reconciles a server message into local state (from POST response or socket).
-    fn merge(&self, m: &Message) {
+    /// Adds a message to its conversation, if that's loaded. Returns whether it wasn't there yet.
+    fn add_message(&self, m: &Message) -> bool {
         let me = self.me();
         let mut is_new = false;
         self.clear_typing(m.conversation_id, m.author_id);
@@ -655,6 +691,13 @@ impl AppState {
                 }
             }
         });
+        is_new
+    }
+
+    /// Reconciles a server message into local state (from POST response or socket).
+    fn merge(&self, m: &Message) {
+        let me = self.me();
+        let is_new = self.add_message(m);
         let known = self.convs.with_untracked(|cs| cs.iter().any(|c| c.id == m.conversation_id));
         if !known {
             self.refresh_convs();
@@ -691,7 +734,9 @@ impl AppState {
             return;
         }
         let author = self.convs.with_untracked(|cs| {
-            cs.iter().flat_map(|c| c.members.iter()).find(|u| u.id == m.author_id).map(|u| u.display_name.clone())
+            let name = cs.iter().flat_map(|c| c.members.iter()).find(|u| u.id == m.author_id).map(|u| u.display_name.clone());
+            let task = cs.iter().find(|c| c.id == m.conversation_id && c.is_task()).and_then(|c| c.name.clone());
+            name.map(|n| task.map_or(n.clone(), |t| format!("{n} on {t}")))
         });
         let opts = web_sys::NotificationOptions::new();
         opts.set_body(&m.summary());
@@ -713,6 +758,10 @@ impl AppState {
     // ---- actions ----
 
     pub fn select(&self, conv: i64) {
+        // A task opens over its board; anything else replaces it.
+        if !self.convs.with_untracked(|cs| cs.iter().any(|c| c.id == conv && c.is_task())) {
+            self.board.set(None);
+        }
         self.selected.set(Some(conv));
         self.editing.set(None);
         self.unread.update(|u| {
@@ -912,6 +961,129 @@ impl AppState {
                 }
                 Err(e) => {
                     s.handle_err(&e);
+                }
+            }
+        });
+    }
+
+    // ---- projects and tasks ----
+
+    pub fn refresh_projects(&self) {
+        let (s, Some(token)) = (*self, self.token()) else { return };
+        spawn_local(async move {
+            if let Ok(p) = api::projects(&token).await {
+                s.projects.set(p);
+            }
+        });
+    }
+
+    pub fn upsert_project(&self, p: Project) {
+        self.projects.update(|ps| {
+            ps.retain(|x| x.id != p.id);
+            ps.push(p);
+            ps.sort_by_key(|p| p.name.to_lowercase());
+        });
+    }
+
+    /// Finds a project by the key in a ref like WEM-12, in the workspace `ws` if it has one.
+    pub fn project_of(&self, key: &str, ws: Option<i64>) -> Option<i64> {
+        let key = key.split('-').next().unwrap_or_default();
+        self.projects.with(|ps| {
+            let find = |same: bool| ps.iter().find(|p| p.key == key && (!same || Some(p.workspace_id) == ws)).map(|p| p.id);
+            find(true).or_else(|| find(false))
+        })
+    }
+
+    /// Opens a project's board.
+    pub fn open_board(&self, project: i64) {
+        self.selected.set(None);
+        self.board.set(Some(project));
+        self.load_tasks(project);
+    }
+
+    /// Loads a project's tasks, once, and the people they can be given to.
+    pub fn load_tasks(&self, project: i64) {
+        if let Some(ws) = self.projects.with_untracked(|p| p.iter().find(|p| p.id == project).map(|p| p.workspace_id)) {
+            self.load_people(ws);
+        }
+        if self.tasks.with_untracked(|t| t.contains_key(&project)) {
+            return;
+        }
+        let (s, Some(token)) = (*self, self.token()) else { return };
+        spawn_local(async move {
+            match api::tasks(&token, project).await {
+                Ok(list) => s.tasks.update(|t| {
+                    t.insert(project, list);
+                }),
+                Err(e) => drop(s.handle_err(&e)),
+            }
+        });
+    }
+
+    pub fn load_people(&self, ws: i64) {
+        let (s, Some(token)) = (*self, self.token()) else { return };
+        spawn_local(async move {
+            if let Ok(list) = api::members(&token, ws).await {
+                let people = list.into_iter().filter(|m| m.role == "owner" || m.role == "member")
+                    .map(|m| User { id: m.id, username: m.username, display_name: m.display_name, avatar: m.avatar, bot: false });
+                s.people.set((ws, people.collect()));
+            }
+        });
+    }
+
+    /// Adds or replaces a task on its board, if that's loaded. Open tasks go by priority, closed ones last.
+    pub fn upsert_task(&self, t: Task) {
+        self.tasks.update(|all| {
+            let Some(list) = all.get_mut(&t.project_id) else { return };
+            // An older change may arrive after a newer one.
+            if list.iter().any(|x| x.id == t.id && x.updated_at > t.updated_at) {
+                return;
+            }
+            list.retain(|x| x.id != t.id);
+            list.push(t);
+            list.sort_by(|a, b| {
+                let rank = |t: &Task| (t.closed_at.is_some(), ["high", "normal", "low"].iter().position(|p| *p == t.priority));
+                match (&a.closed_at, &b.closed_at) {
+                    (Some(x), Some(y)) => y.cmp(x),
+                    _ => rank(a).cmp(&rank(b)).then(a.id.cmp(&b.id)),
+                }
+            });
+        });
+    }
+
+    /// Opens a task with its discussion.
+    pub fn open_task(&self, project: i64, number: i64) {
+        let (s, Some(token)) = (*self, self.token()) else { return };
+        spawn_local(async move {
+            match api::task(&token, project, number).await {
+                Ok(d) => {
+                    let conv = d.conversation.id;
+                    if !s.convs.with_untracked(|cs| cs.iter().any(|c| c.id == conv)) {
+                        s.convs.update(|cs| cs.push(d.conversation));
+                    }
+                    s.upsert_task(d.task);
+                    s.dialog.set(None);
+                    s.board.set(Some(project));
+                    s.select(conv);
+                }
+                Err(e) => drop(s.handle_err(&e)),
+            }
+        });
+    }
+
+    /// Changes a task: shows it at once, then what the server says.
+    pub fn save_task(&self, t: Task, body: serde_json::Value) {
+        let (s, Some(token)) = (*self, self.token()) else { return };
+        let old = self.tasks.with_untracked(|all| all.get(&t.project_id).and_then(|l| l.iter().find(|x| x.id == t.id)).cloned());
+        let (project, number) = (t.project_id, t.number);
+        self.upsert_task(t);
+        spawn_local(async move {
+            match api::save_task(&token, project, Some(number), &body).await {
+                Ok(t) => s.upsert_task(t),
+                Err(e) => {
+                    if !s.handle_err(&e) {
+                        old.into_iter().for_each(|t| s.upsert_task(t));
+                    }
                 }
             }
         });

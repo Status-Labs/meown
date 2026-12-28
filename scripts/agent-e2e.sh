@@ -10,7 +10,9 @@ port=${CHECK_PORT:-8092}
 pids=()
 cleanup() {
   status=$?
-  for p in "${pids[@]}"; do kill "$p" 2>/dev/null && wait "$p" || true; done
+  for ((i = ${#pids[@]} - 1; i >= 0; i--)); do # the runner first, while it can still reach the server
+    kill "${pids[i]}" 2>/dev/null && wait "${pids[i]}" || true
+  done
   [[ $status -eq 0 ]] || tail -n 30 "$tmp"/*.log
   echo "logs and files: $tmp"
 }

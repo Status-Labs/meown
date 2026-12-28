@@ -331,7 +331,7 @@ func (a *API) searchUsers(w http.ResponseWriter, r *http.Request) {
 // ---- conversations ----
 
 func (a *API) conversations(w http.ResponseWriter, r *http.Request) {
-	convs, err := a.store.Conversations(r.Context(), currentUser(r).ID)
+	convs, err := a.store.Conversations(r.Context(), currentUser(r).ID, r.URL.Query().Get("tasks") == "1")
 	if err != nil {
 		a.internal(w, r, err)
 		return
@@ -451,6 +451,10 @@ func (a *API) sendMessage(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_client_id", "client_id must be 1-64 bytes")
 		return
 	}
+	if err := a.store.FollowTask(r.Context(), id, currentUser(r).ID, mentionedNames(req.Body)); err != nil {
+		a.internal(w, r, err)
+		return
+	}
 	msg, created, err := a.store.CreateMessage(r.Context(), id, currentUser(r).ID, req.Body, req.ClientID, req.AttachmentIDs, req.ReplyToID)
 	if errors.Is(err, store.ErrBadReply) {
 		writeError(w, http.StatusBadRequest, "invalid_reply", "can only reply to a message in this conversation")
@@ -473,12 +477,7 @@ func (a *API) sendMessage(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, msg)
 		return
 	}
-	members, err := a.store.MemberIDs(r.Context(), id)
-	if err != nil {
-		a.internal(w, r, err)
-		return
-	}
-	a.publish(members, "message.created", msg)
+	a.publishMessage(r.Context(), "message.created", msg)
 	a.hooks.message(msg, currentUser(r).Bot)
 	a.agents.message(msg, currentUser(r).Bot)
 	a.previews.message(msg)

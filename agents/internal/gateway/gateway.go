@@ -65,6 +65,8 @@ type Connection struct {
 	Name  string `json:"name"`
 	URL   string `json:"url"`
 	Token string `json:"token"` // empty if it needs none
+	// Own marks the Meown server the runner works for, which may be on this machine or network.
+	Own bool `json:"-"`
 }
 
 type Gateway struct {
@@ -90,7 +92,7 @@ func New(p Provider, key string, conns []Connection, private bool, log *slog.Log
 	g.web = &http.Transport{DialContext: d.DialContext, IdleConnTimeout: 90 * time.Second, TLSHandshakeTimeout: 15 * time.Second}
 	g.apps = map[string]http.Handler{}
 	for _, c := range conns {
-		h, err := g.app(c, private)
+		h, err := g.app(c, private || c.Own)
 		if err != nil {
 			return nil, err
 		}

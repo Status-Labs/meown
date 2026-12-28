@@ -98,7 +98,7 @@ func TestConnections(t *testing.T) {
 	var got *http.Request
 	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { got = r }))
 	defer app.Close()
-	s := start(t, "openai", func(http.ResponseWriter, *http.Request) {}, Connection{"tasks", app.URL + "/api/mcp?team=1", "real-token"}, Connection{"open", app.URL + "/mcp", ""})
+	s := start(t, "openai", func(http.ResponseWriter, *http.Request) {}, Connection{Name: "tasks", URL: app.URL + "/api/mcp?team=1", Token: "real-token"}, Connection{Name: "open", URL: app.URL + "/mcp", Token: ""})
 	call := func(path string) int {
 		got = nil
 		req, _ := http.NewRequest("POST", s.URL, strings.NewReader("{}"))
@@ -123,7 +123,7 @@ func TestConnections(t *testing.T) {
 		}
 	}
 	// For real tasks, connections can't lead into the runner's own network.
-	g, err := New(Providers["openai"], "k", []Connection{{"local", "https://127.0.0.1/mcp", "t"}}, false, slog.New(slog.DiscardHandler))
+	g, err := New(Providers["openai"], "k", []Connection{{Name: "local", URL: "https://127.0.0.1/mcp", Token: "t"}}, false, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +132,7 @@ func TestConnections(t *testing.T) {
 	if w.Code != http.StatusForbidden {
 		t.Errorf("private address: %d", w.Code)
 	}
-	if _, err := New(Providers["openai"], "k", []Connection{{"plain", "http://example.com/mcp", "t"}}, false, slog.New(slog.DiscardHandler)); err == nil {
+	if _, err := New(Providers["openai"], "k", []Connection{{Name: "plain", URL: "http://example.com/mcp", Token: "t"}}, false, slog.New(slog.DiscardHandler)); err == nil {
 		t.Error("a token could be sent unencrypted")
 	}
 }

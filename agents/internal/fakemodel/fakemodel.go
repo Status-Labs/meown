@@ -6,6 +6,7 @@
 //	STEPS: <n>       runs n shell commands of 50 seconds, one at a time, then answers "DONE: <n> steps"
 //	SLOW: <n>        writes a word a second for n seconds
 //	TOOL: <text>     calls the add_task tool of a connected app (see App), then answers "RESULT: <output>"
+//	CLOSE: <ref>     sets a Meown task to done with its update_task tool, then answers like TOOL
 //	NOTES: ?         answers with the first line of the notes it was given
 //	anything else    answers "ECHO: <text>"
 package fakemodel
@@ -44,7 +45,7 @@ type reply struct {
 	args string
 }
 
-var directive = regexp.MustCompile(`(RUN|TOOL|STEPS|SLOW|SAY|NOTES): ([^\n<"]+)`)
+var directive = regexp.MustCompile(`(RUN|TOOL|CLOSE|STEPS|SLOW|SAY|NOTES): ([^\n<"]+)`)
 
 var notes = regexp.MustCompile(`Your notes from earlier tasks[^\n]*\n([^\n]+)`)
 
@@ -126,16 +127,20 @@ func plan(history, tools any) reply {
 			return reply{tool: t, args: shellArgs(t, arg)}
 		}
 		return reply{text: "no shell tool"}
-	case "TOOL":
+	case "TOOL", "CLOSE":
 		if result != "" {
 			return reply{text: "RESULT: " + result}
 		}
-		if t := appTool(tools); t != nil {
-			b, _ := json.Marshal(obj{"title": arg})
+		name, args := "add_task", obj{"title": arg}
+		if kind == "CLOSE" {
+			name, args = "update_task", obj{"ref": arg, "status": "done"}
+		}
+		if t := appTool(tools, name); t != nil {
+			b, _ := json.Marshal(args)
 			return reply{tool: t, args: string(b)}
 		}
 		b, _ := json.Marshal(tools)
-		return reply{text: "no add_task tool in " + string(b)}
+		return reply{text: "no " + name + " tool in " + string(b)}
 	case "STEPS":
 		if t := shell(tools); t != nil && strconv.Itoa(steps) != arg {
 			return reply{tool: t, args: shellArgs(t, fmt.Sprintf("sleep 50; echo step-%d | tee -a steps.txt", steps+1))}
@@ -200,7 +205,7 @@ func shell(v any) *tool {
 	return nil
 }
 
-func appTool(v any) *tool {
+func appTool(v any, want string) *tool {
 	list, _ := v.([]any)
 	for _, it := range list {
 		m, _ := it.(map[string]any)
@@ -208,11 +213,11 @@ func appTool(v any) *tool {
 			m = f
 		}
 		name, _ := m["name"].(string)
-		if strings.HasSuffix(name, "add_task") {
+		if strings.HasSuffix(name, want) {
 			return &tool{name: name}
 		}
 		if m["type"] == "namespace" {
-			if t := appTool(m["tools"]); t != nil {
+			if t := appTool(m["tools"], want); t != nil {
 				t.space = name
 				return t
 			}
@@ -318,7 +323,7 @@ func responses(s *stream, req obj, p reply) {
 	send(obj{"type": "response.created", "response": base("in_progress", []any{})})
 	var item obj
 	if p.tool != nil && p.tool.name == "tool_search" {
-		item = obj{"type": "tool_search_call", "id": id("ts"), "call_id": id("call"), "execution": "client", "status": "completed", "arguments": obj{"query": "add_task"}}
+		item = obj{"type": "tool_search_call", "id": id("ts"), "call_id": id("call"), "execution": "client", "status": "completed", "arguments": obj{"query": "add_task update_task"}}
 		send(obj{"type": "response.output_item.added", "output_index": 0, "item": item})
 	} else if p.tool != nil {
 		item = obj{"type": "function_call", "id": id("fc"), "call_id": id("call"), "name": p.tool.name, "arguments": p.args, "status": "completed"}

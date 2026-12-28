@@ -43,13 +43,25 @@ func (a *API) loadMessage(w http.ResponseWriter, r *http.Request) (int64, store.
 
 // publishMessage sends the message's current state to everyone in its conversation.
 func (a *API) publishMessage(ctx context.Context, typ string, m store.Message) {
-	members, err := a.store.MemberIDs(ctx, m.ConversationID)
+	a.signMessage(&m)
+	a.publishTo(ctx, m.ConversationID, typ, m)
+}
+
+// publishTo sends an event to a conversation's members. For a task, people who don't follow it get
+// it too, in case they have it open; a new message then comes as task.message, which doesn't notify.
+func (a *API) publishTo(ctx context.Context, convID int64, typ string, data any) {
+	members, others, err := a.store.Audience(ctx, convID)
 	if err != nil {
 		a.log.Error("load members", "err", err)
 		return
 	}
-	a.signMessage(&m)
-	a.publish(members, typ, m)
+	a.publish(members, typ, data)
+	if typ == "message.created" {
+		typ = "task.message"
+	}
+	if len(others) > 0 {
+		a.publish(others, typ, data)
+	}
 }
 
 func (a *API) editMessage(w http.ResponseWriter, r *http.Request) {
@@ -119,10 +131,7 @@ func (a *API) deleteMessage(w http.ResponseWriter, r *http.Request) {
 	for _, k := range keys {
 		_ = a.blobs.Delete(r.Context(), k)
 	}
-	members, err := a.store.MemberIDs(r.Context(), mi.ConversationID)
-	if err == nil {
-		a.publish(members, "message.deleted", map[string]int64{"id": id, "conversation_id": mi.ConversationID})
-	}
+	a.publishTo(r.Context(), mi.ConversationID, "message.deleted", map[string]int64{"id": id, "conversation_id": mi.ConversationID})
 	w.WriteHeader(http.StatusNoContent)
 }
 

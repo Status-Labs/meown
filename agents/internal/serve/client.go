@@ -22,6 +22,7 @@ var errGone = errors.New("the task has ended")
 // meown talks to a Meown server's runner API.
 type meown struct {
 	base, token, runner string
+	mcp                 string // the server's own tools
 	http                *http.Client
 }
 
@@ -38,7 +39,7 @@ func newMeown(base, token, runner string) (*meown, error) {
 	if token == "" {
 		return nil, errors.New("set MEOWN_RUNNER_TOKEN to the server's runner token")
 	}
-	return &meown{base: u.String() + "/api/v1/runner", token: token, runner: runner, http: &http.Client{
+	return &meown{base: u.String() + "/api/v1/runner", mcp: u.String() + "/api/v1/mcp", token: token, runner: runner, http: &http.Client{
 		Timeout:       45 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}}, nil
@@ -64,6 +65,8 @@ type task struct {
 	Context          string               `json:"context"`
 	Inputs           []input              `json:"inputs"`
 	Connections      []gateway.Connection `json:"connections"`
+	// TasksToken opens Meown's own tools, for projects and tasks. Empty if the agent has no project.
+	TasksToken string `json:"tasks_token"`
 }
 
 type obj = map[string]any

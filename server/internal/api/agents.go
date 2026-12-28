@@ -516,6 +516,9 @@ type runnerTask struct {
 	Inputs  []store.AgentInput `json:"inputs"`
 	// Connections are the apps it can use, with their tokens.
 	Connections []runnerConnection `json:"connections"`
+	// TasksToken opens this server's own MCP tools (POST /api/v1/mcp) while the task runs. Empty if the
+	// agent isn't in any project.
+	TasksToken string `json:"tasks_token,omitempty"`
 }
 
 type syncResponse struct {
@@ -616,9 +619,14 @@ func (a *API) startTask(w http.ResponseWriter, r *http.Request, runner string, t
 		fail(err, oops)
 		return
 	}
+	token, about, err := a.projectWork(ctx, t, ag.User)
+	if err != nil {
+		fail(err, oops)
+		return
+	}
 	a.agents.status(ctx, t, "Starting…")
 	writeJSON(w, http.StatusOK, runnerTask{ID: t.ID, BotID: t.BotID, ConversationID: t.ConversationID, AgentConfig: ag.AgentConfig,
-		Username: ag.Username, APIKey: key, Context: before, Inputs: inputs, Connections: conns})
+		Username: ag.Username, APIKey: key, Context: about + before, Inputs: inputs, Connections: conns, TasksToken: token})
 }
 
 // agentContext is the conversation leading up to a message, oldest first.

@@ -256,6 +256,10 @@ func (s *Store) RemoveMember(ctx context.Context, wsID, userID int64) (left []in
 		if err := addFormerMember(ctx, tx, userID, left); err != nil {
 			return err
 		}
+		if _, err := tx.Exec(ctx, `UPDATE tasks t SET assignee_id = NULL FROM projects p WHERE p.id = t.project_id AND p.workspace_id = $1
+			AND t.assignee_id = $2 AND t.closed_at IS NULL`, wsID, userID); err != nil {
+			return err
+		}
 		_, err = tx.Exec(ctx, `DELETE FROM workspace_members WHERE workspace_id = $1 AND user_id = $2`, wsID, userID)
 		return err
 	})

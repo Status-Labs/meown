@@ -5,9 +5,9 @@ set -euo pipefail
 # instant-start cache; M7 slash commands and bot badges added 6 KB; the invite sign-up flow and notification clicks 3 KB;
 # the AI agents dialog 18 KB; @name suggestions 4 KB; phone fixes under 1 KB; links and
 # their previews 4 KB; past members and removed agents 4 KB;
-# connected apps 6 KB. A nightly
+# connected apps 6 KB; projects and tasks 53 KB. A nightly
 # build-std release build is ~10% smaller (docs/ROADMAP.md, M5).
-budget_kb=${WEB_BUDGET_KB:-331}
+budget_kb=${WEB_BUDGET_KB:-385}
 cd "$(dirname "$0")/../web/dist"
 total=0
 for f in *.wasm.gz *.js.gz *.css.gz; do

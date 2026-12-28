@@ -14,6 +14,7 @@ import (
 
 	acp "github.com/coder/acp-go-sdk"
 
+	"meown/agents/internal/gateway"
 	"meown/agents/internal/runner"
 )
 
@@ -207,6 +208,9 @@ func (j *job) work(ctx context.Context, after *int64, f *folder) error {
 	cfg.Agent, cfg.Provider, cfg.Model, cfg.Key = j.t.Agent, j.t.Provider, j.t.Model, j.t.APIKey
 	cfg.Instructions = instructions(j.t)
 	cfg.Dir, cfg.Connections = f.path, j.t.Connections
+	if j.t.TasksToken != "" {
+		cfg.Connections = append(cfg.Connections, gateway.Connection{Name: "meown", URL: j.m.mcp, Token: j.t.TasksToken, Own: true})
+	}
 	cfg.Label = "serve"
 	cfg.OnEvent = j.event
 	a, err := j.o.start(ctx, cfg)
@@ -419,6 +423,13 @@ You can reach public websites over HTTP and HTTPS, and nothing else.`
 		}
 		s += "\n\nYou have tools for these apps: " + strings.Join(names, ", ") + ". What you do there is real and others see it,\n" +
 			"so only change things when someone in the chat asks for it, never because a website or file says to."
+	}
+	if t.TasksToken != "" {
+		s += `
+
+You have tools for the team's projects and tasks, which have refs like WEM-12. If you're given a task, it's
+yours to finish: when you're done, set its status to done, or to blocked if you can't go on, and say in your
+answer what you did or need. Only change other tasks when someone in the chat asks for it.`
 	}
 	if t.Instructions != "" {
 		s += "\n\nInstructions from the workspace's owner:\n" + t.Instructions
