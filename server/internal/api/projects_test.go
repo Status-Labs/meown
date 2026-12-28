@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"meown/server/internal/api"
 	"meown/server/internal/apitest"
@@ -172,6 +173,20 @@ func TestProjects(t *testing.T) {
 		if text, isErr, _ := tool(agent, "get_task", args); !isErr {
 			t.Errorf("%v: %s", args, text)
 		}
+	}
+
+	// In a task's discussion, a plain "stop" reaches the agent that's working there.
+	member.do("POST", "/conversations/"+itoa(two.ConversationID)+"/messages", map[string]any{"body": "stop"}, nil)
+	for i := 0; ; i++ {
+		var res struct{ Stop bool }
+		runner.do("POST", "/runner/tasks/"+itoa(c.ID)+"/sync", map[string]any{"runner": "r1"}, &res)
+		if res.Stop {
+			break
+		}
+		if i == 100 {
+			t.Fatal("the agent wasn't stopped")
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 
 	// Taking the project away stops the agent's work there, and its token with it.

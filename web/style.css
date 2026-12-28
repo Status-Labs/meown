@@ -502,6 +502,33 @@ img.avatar { object-fit: cover; }
 .card-foot .avatar { width: 24px; height: 24px; font-size: 11px; }
 .pill.high { color: var(--foreground); border-color: var(--foreground); }
 .ref { font: inherit; text-decoration: underline; text-underline-offset: 3px; }
+/* What an AI agent is doing. */
+.work { margin-top: 4px; }
+.work-bar { display: flex; align-items: center; gap: 12px; }
+.work .stop {
+  min-height: 32px; padding: 0 14px; border: 1px solid var(--destructive); border-radius: var(--radius);
+  color: var(--destructive); font-weight: 600;
+}
+.work .stop:disabled { opacity: .6; }
+@media (pointer: coarse) { .work .stop { min-height: var(--control); } }
+/* Reversed, so it stays at the newest step unless someone scrolls up. */
+.steps {
+  display: flex; flex-direction: column-reverse; max-height: 50vh; overflow-y: auto; margin-top: 6px;
+  border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface);
+}
+.steps p { margin: 0; padding: 8px 12px; }
+.step { padding: 8px 12px; font-size: 13px; }
+.step + .step { border-top: 1px solid var(--border); }
+.step.thought .text { color: var(--muted); font-style: italic; }
+.step-kind { font: 11px var(--font-mono); letter-spacing: .05em; text-transform: uppercase; color: var(--muted); }
+.step summary { display: flex; gap: 8px; cursor: pointer; font-family: var(--font-mono); }
+.step-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.step.failed .mark { color: var(--destructive); }
+.step pre {
+  margin: 6px 0 0; max-height: 300px; overflow: auto; font: 12px/1.5 var(--font-mono);
+  white-space: pre-wrap; overflow-wrap: anywhere;
+}
+
 /* A task: its discussion, with the details beside it. */
 .conversation.task { display: grid; grid-template: auto minmax(0, 1fr) auto auto / minmax(0, 1fr) 320px; }
 .conversation.task > * { grid-column: 1; }

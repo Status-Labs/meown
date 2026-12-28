@@ -1,6 +1,6 @@
 //! App state, the live event socket, and actions (optimistic send, catch-up).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::Duration;
 
 use leptos::prelude::*;
@@ -68,6 +68,8 @@ pub struct UiMessage {
     pub reactions: Vec<Reaction>,
     #[serde(default)]
     pub preview: Option<api::Preview>,
+    #[serde(default)]
+    pub work: Option<api::Work>,
     /// Bumped on every change, so the row re-renders.
     pub rev: u32,
 }
@@ -86,6 +88,7 @@ impl UiMessage {
             reply_to: m.reply_to.clone(),
             reactions: m.reactions.clone(),
             preview: m.preview.clone(),
+            work: m.work.clone(),
             rev: 0,
         }
     }
@@ -93,6 +96,13 @@ impl UiMessage {
     /// Takes the server's current content (after an edit or reaction).
     fn update_from(&mut self, m: &Message) {
         self.body = m.body.clone();
+        // An agent's progress changes often. Its row follows that by itself, so it isn't rendered
+        // again, which would close the steps someone is reading.
+        let progress = self.work.is_some() && m.work.is_some() && self.reactions == m.reactions && self.preview == m.preview;
+        self.work = m.work.clone();
+        if progress {
+            return;
+        }
         self.edited = m.edited_at.is_some();
         self.reply_to = m.reply_to.clone();
         self.reactions = m.reactions.clone();
@@ -144,6 +154,8 @@ pub struct AppState {
     pub tasks: RwSignal<HashMap<i64, Vec<Task>>>,
     /// Owners and members of one workspace, who tasks can be given to.
     pub people: RwSignal<(i64, Vec<User>)>,
+    /// What agents did, by task and step, for the tasks opened so far.
+    pub steps: RwSignal<HashMap<i64, BTreeMap<i32, api::Step>>>,
     read_sent: StoredValue<HashMap<i64, i64>>,
     /// Conversations whose messages came from the cache and still need a server sync.
     stale: StoredValue<HashSet<i64>>,
@@ -200,6 +212,7 @@ impl AppState {
             board: RwSignal::new(None),
             tasks: RwSignal::new(HashMap::new()),
             people: RwSignal::new((0, vec![])),
+            steps: RwSignal::new(HashMap::new()),
             read_sent: StoredValue::new(HashMap::new()),
             stale: StoredValue::new(HashSet::new()),
             typing_sent: StoredValue::new(HashMap::new()),
@@ -329,6 +342,7 @@ impl AppState {
         self.board.set(None);
         self.tasks.set(HashMap::new());
         self.people.set((0, vec![]));
+        self.steps.set(HashMap::new());
         self.dialog.set(None);
         self.messages.set(HashMap::new());
         self.has_older.set(HashMap::new());
@@ -552,6 +566,14 @@ impl AppState {
             "task.message" => parse(data).iter().for_each(|m| { self.add_message(m); }),
             "task.updated" => parse(data).into_iter().for_each(|t| self.upsert_task(t)),
             "project.updated" => parse(data).into_iter().for_each(|p| self.upsert_project(p)),
+            "agent.steps" => {
+                if let Some(s) = parse::<api::Steps>(data) {
+                    // Only for tasks someone has looked at; the rest load when they're opened.
+                    if self.steps.with_untracked(|all| all.contains_key(&s.task_id)) {
+                        self.steps.update(|all| all.entry(s.task_id).or_default().extend(s.steps.into_iter().map(|x| (x.seq, x))));
+                    }
+                }
+            }
             "user.updated" => parse(data).into_iter().for_each(|u| self.update_user(u)),
             "workspace.left" => self.drop_workspace(ids().workspace_id),
             "message.deleted" => {
@@ -595,6 +617,7 @@ impl AppState {
     /// After a reconnect, re-sync the conversations we have open: new messages, and
     /// edits and deletes in the most recent page.
     fn catch_up(&self) {
+        self.steps.set(HashMap::new()); // the open ones load again
         self.refresh_convs();
         self.refresh_projects();
         let open = self.board.get_untracked();
@@ -909,6 +932,7 @@ impl AppState {
                 reply_to: reply_to.clone(),
                 reactions: vec![],
                 preview: None,
+                work: None,
                 rev: 0,
             })
         });
@@ -962,6 +986,39 @@ impl AppState {
                 Err(e) => {
                     s.handle_err(&e);
                 }
+            }
+        });
+    }
+
+    // ---- what AI agents do ----
+
+    /// Loads an agent's steps, once. Later ones arrive as events.
+    pub fn load_steps(&self, task: i64) {
+        if self.steps.with(|all| all.contains_key(&task)) {
+            return;
+        }
+        let (s, Some(token)) = (*self, self.token()) else { return };
+        self.steps.update(|all| {
+            all.insert(task, BTreeMap::new());
+        });
+        spawn_local(async move {
+            match api::agent_steps(&token, task).await {
+                Ok(got) => s.steps.update(|all| {
+                    let list = all.entry(task).or_default();
+                    for x in got.steps {
+                        list.entry(x.seq).or_insert(x); // one that's there came as an event, so it's newer
+                    }
+                }),
+                Err(e) => drop(s.handle_err(&e)),
+            }
+        });
+    }
+
+    pub fn stop_agent(&self, task: i64) {
+        let (s, Some(token)) = (*self, self.token()) else { return };
+        spawn_local(async move {
+            if let Err(e) = api::stop_agent(&token, task).await {
+                s.handle_err(&e);
             }
         });
     }

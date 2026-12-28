@@ -38,6 +38,9 @@ const (
 	runnerQuiet      = 90 * time.Second // a running task fails when its runner is silent this long
 	agentQueueLimit  = time.Hour        // a task fails if no runner takes it in this time
 	claimWait        = 25 * time.Second
+	keepSteps        = 90 * 24 * time.Hour // how long what an agent did can be looked at
+	maxAgentStep     = 60 << 10            // bytes of a step's input or output
+	maxAgentSteps    = 5000
 	maxAgentAnswer   = 5 // messages one answer may be split into
 	maxInstructions  = 8000
 	maxAgentMinutes  = 12 * 60
@@ -94,8 +97,9 @@ func (g *agents) handle(ctx context.Context, m store.Message) error {
 		return err
 	}
 	for _, ag := range list {
-		mentioned := mentions(m.Body, ag.Username)
-		if conv.Kind != "dm" && !mentioned && (m.ReplyTo == nil || m.ReplyTo.AuthorID != ag.ID) {
+		addressed := conv.Kind == "dm" || mentions(m.Body, ag.Username) || m.ReplyTo != nil && m.ReplyTo.AuthorID == ag.ID
+		// In a task's discussion, a plain "stop" is for whichever agent is working on it.
+		if !addressed && !(conv.Kind == "task" && isStop(m.Body, ag.Username)) {
 			continue
 		}
 		// Tasks spend the workspace's money, so guests can't start them.
@@ -110,15 +114,11 @@ func (g *agents) handle(ctx context.Context, m store.Message) error {
 			continue
 		}
 		if isStop(m.Body, ag.Username) {
-			t, ended, err := g.a.store.StopAgentTask(ctx, ag.ID, m.ConversationID)
-			if errors.Is(err, store.ErrNotFound) {
+			err := g.stop(ctx, ag.ID, m.ConversationID, 0)
+			if errors.Is(err, store.ErrNotFound) && addressed {
 				err = g.post(ctx, ag.ID, m.ConversationID, "I'm not working on anything here.", nil, &m.ID)
-			} else if err == nil && ended {
-				g.status(ctx, t, "Stopped before it started.")
-			} else if err == nil {
-				g.status(ctx, t, "Stopping…")
 			}
-			if err != nil {
+			if err != nil && !errors.Is(err, store.ErrNotFound) {
 				return err
 			}
 			continue
@@ -144,11 +144,28 @@ func (g *agents) handle(ctx context.Context, m store.Message) error {
 		if err := g.a.store.SetTaskStatusMessage(ctx, id, st.ID); err != nil {
 			return err
 		}
+		if st, err = g.a.store.Message(ctx, st.ID); err != nil { // now it knows its task
+			return err
+		}
 		g.a.publishMessage(ctx, "message.created", st)
 		select {
 		case g.wake <- struct{}{}:
 		default:
 		}
+	}
+	return nil
+}
+
+// stop asks an agent to stop its task in a conversation: the one with taskID, or any if it's 0.
+func (g *agents) stop(ctx context.Context, botID, convID, taskID int64) error {
+	t, ended, err := g.a.store.StopAgentTask(ctx, botID, convID, taskID)
+	if err != nil {
+		return err
+	}
+	if ended {
+		g.status(ctx, t, "Stopped before it started.")
+	} else {
+		g.status(ctx, t, "Stopping…")
 	}
 	return nil
 }
@@ -210,6 +227,7 @@ func (a *API) WatchAgentTasks(ctx context.Context) {
 	if a.opts.RunnerToken == "" {
 		return
 	}
+	var cleaned time.Time
 	t := time.NewTicker(15 * time.Second)
 	defer t.Stop()
 	for {
@@ -219,6 +237,12 @@ func (a *API) WatchAgentTasks(ctx context.Context) {
 		case <-t.C:
 		}
 		a.expireAgentTasks(ctx, runnerQuiet, agentQueueLimit)
+		if time.Since(cleaned) > time.Hour {
+			cleaned = time.Now()
+			if err := a.store.DeleteOldAgentSteps(ctx, keepSteps); err != nil && ctx.Err() == nil {
+				a.log.Error("delete old agent steps", "err", err)
+			}
+		}
 	}
 }
 
@@ -485,6 +509,8 @@ type SyncRequest struct {
 	Runner   string `json:"runner"`
 	After    int64  `json:"after"`
 	Progress string `json:"progress"`
+	// Steps are what the agent did since the last report: new steps, and ones that changed.
+	Steps []store.AgentStep `json:"steps,omitempty"`
 }
 
 // AnswerRequest is what the agent said in one turn, numbered from 1.
@@ -682,11 +708,15 @@ func (a *API) liveTask(w http.ResponseWriter, r *http.Request, runner string) (s
 
 func (a *API) syncTask(w http.ResponseWriter, r *http.Request) {
 	var req SyncRequest
-	if !readJSON(w, r, &req) {
+	if !readJSONLimit(w, r, &req, 4<<20) {
 		return
 	}
 	t, ok := a.liveTask(w, r, req.Runner)
 	if !ok {
+		return
+	}
+	if err := a.saveSteps(r.Context(), t, req.Steps); err != nil {
+		a.internal(w, r, err)
 		return
 	}
 	if p := strings.TrimSpace(req.Progress); p != "" && !t.StopRequested {
@@ -698,6 +728,87 @@ func (a *API) syncTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, syncResponse{Stop: t.StopRequested, Inputs: inputs})
+}
+
+// saveSteps keeps what the agent did, and shows it to those who have the task open.
+func (a *API) saveSteps(ctx context.Context, t store.AgentTask, steps []store.AgentStep) error {
+	steps = slices.DeleteFunc(steps, func(s store.AgentStep) bool {
+		return s.Seq < 1 || s.Seq > maxAgentSteps || s.Kind != "thought" && s.Kind != "text" && s.Kind != "tool"
+	})
+	if len(steps) == 0 {
+		return nil
+	}
+	for i := range steps {
+		s := &steps[i]
+		s.Title, s.Status = cut(s.Title, 500), cut(s.Status, 20)
+		s.Input, s.Output = cut(s.Input, maxAgentStep), cut(s.Output, maxAgentStep)
+	}
+	if err := a.store.SaveAgentSteps(ctx, t.ID, steps); err != nil {
+		return err
+	}
+	who, err := a.store.AgentWatchers(ctx, t.ID)
+	if err != nil {
+		return err
+	}
+	a.publish(who, "agent.steps", agentSteps{TaskID: t.ID, Steps: steps})
+	return nil
+}
+
+type agentSteps struct {
+	TaskID int64             `json:"task_id"`
+	Steps  []store.AgentStep `json:"steps"`
+}
+
+// agentTask loads the task in the path for someone who may watch and stop it: an owner or member
+// of the agent's workspace who can read the conversation. For others it writes a 404.
+func (a *API) agentTask(w http.ResponseWriter, r *http.Request) (store.AgentTask, bool) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return store.AgentTask{}, false
+	}
+	t, ws, err := a.store.AgentTask(r.Context(), id)
+	if err == nil {
+		var role string
+		role, err = a.store.Role(r.Context(), ws, currentUser(r).ID)
+		if err == nil && role != store.RoleOwner && role != store.RoleMember {
+			err = store.ErrNotFound
+		}
+	}
+	if err == nil {
+		if ok, err = a.store.IsMember(r.Context(), t.ConversationID, currentUser(r).ID); err == nil && !ok {
+			err = store.ErrNotFound
+		}
+	}
+	if err != nil {
+		a.failed(w, r, err, "task")
+	}
+	return t, err == nil
+}
+
+func (a *API) agentTaskSteps(w http.ResponseWriter, r *http.Request) {
+	t, ok := a.agentTask(w, r)
+	if !ok {
+		return
+	}
+	steps, err := a.store.AgentSteps(r.Context(), t.ID)
+	if err != nil {
+		a.internal(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, agentSteps{TaskID: t.ID, Steps: steps})
+}
+
+// stopAgentTask stops a task. One that has already ended is fine too.
+func (a *API) stopAgentTask(w http.ResponseWriter, r *http.Request) {
+	t, ok := a.agentTask(w, r)
+	if !ok {
+		return
+	}
+	if err := a.agents.stop(r.Context(), t.BotID, t.ConversationID, t.ID); err != nil && !errors.Is(err, store.ErrNotFound) {
+		a.internal(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (a *API) answerTask(w http.ResponseWriter, r *http.Request) {

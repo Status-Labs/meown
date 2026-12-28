@@ -2,6 +2,8 @@ package runner
 
 import (
 	"context"
+	"encoding/json"
+	"strings"
 
 	acp "github.com/coder/acp-go-sdk"
 )
@@ -41,12 +43,17 @@ func (c *client) SessionUpdate(_ context.Context, n acp.SessionNotification) err
 			emit(Event{Kind: "thought", Text: x.Text})
 		}
 	case u.ToolCall != nil:
-		emit(Event{Kind: "tool", ID: string(u.ToolCall.ToolCallId), Text: u.ToolCall.Title, Status: string(u.ToolCall.Status)})
+		emit(Event{Kind: "tool", ID: string(u.ToolCall.ToolCallId), Text: u.ToolCall.Title, Status: string(u.ToolCall.Status),
+			Input: toolInput(u.ToolCall.RawInput), Output: toolOutput(u.ToolCall.Content, u.ToolCall.RawOutput)})
 	case u.ToolCallUpdate != nil:
 		title, _ := u.ToolCallUpdate.Title.Value()
 		status, _ := u.ToolCallUpdate.Status.Value()
-		if title != "" || status != "" {
-			emit(Event{Kind: "tool", ID: string(u.ToolCallUpdate.ToolCallId), Text: title, Status: string(status)})
+		in, _ := u.ToolCallUpdate.RawInput.Value()
+		content, _ := u.ToolCallUpdate.Content.Value()
+		out, _ := u.ToolCallUpdate.RawOutput.Value()
+		e := Event{Kind: "tool", ID: string(u.ToolCallUpdate.ToolCallId), Text: title, Status: string(status), Input: toolInput(in), Output: toolOutput(content, out)}
+		if e.Text+e.Status+e.Input+e.Output != "" {
+			emit(e)
 		}
 	case u.Plan != nil:
 		for _, e := range u.Plan.Entries {
@@ -54,6 +61,67 @@ func (c *client) SessionUpdate(_ context.Context, n acp.SessionNotification) err
 		}
 	}
 	return nil
+}
+
+// toolInput is what a tool was given, for people to read: a shell tool's command, or the JSON.
+func toolInput(raw json.RawMessage) string {
+	var m map[string]json.RawMessage
+	if json.Unmarshal(raw, &m) == nil {
+		if len(m) == 0 {
+			return ""
+		}
+		var s string
+		if json.Unmarshal(m["command"], &s) == nil && s != "" {
+			return s
+		}
+		var words []string
+		if json.Unmarshal(m["command"], &words) == nil && len(words) > 0 {
+			return strings.Join(words, " ")
+		}
+	}
+	return readable(raw)
+}
+
+// toolOutput is what a tool answered. Agents put it in content, in the raw output, or in both.
+func toolOutput(content []acp.ToolCallContent, raw json.RawMessage) string {
+	var parts []string
+	for _, c := range content {
+		switch {
+		case c.Content != nil && c.Content.Content.Text != nil:
+			parts = append(parts, c.Content.Content.Text.Text)
+		case c.Diff != nil:
+			d := c.Diff.Path
+			if c.Diff.OldText != nil && *c.Diff.OldText != "" {
+				d += "\n- " + strings.ReplaceAll(strings.TrimSuffix(*c.Diff.OldText, "\n"), "\n", "\n- ")
+			}
+			parts = append(parts, d+"\n+ "+strings.ReplaceAll(strings.TrimSuffix(c.Diff.NewText, "\n"), "\n", "\n+ "))
+		}
+	}
+	if s := strings.Join(parts, "\n"); strings.TrimSpace(s) != "" {
+		return s
+	}
+	var m map[string]json.RawMessage
+	if json.Unmarshal(raw, &m) == nil {
+		for _, k := range []string{"output", "aggregated_output", "formatted_output", "stdout", "error"} {
+			var s string
+			if json.Unmarshal(m[k], &s) == nil && s != "" {
+				return s
+			}
+		}
+	}
+	return readable(raw)
+}
+
+// readable is a JSON string's text, or other JSON as it is.
+func readable(raw json.RawMessage) string {
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return s // also for null
+	}
+	if s = string(raw); s == "{}" || s == "[]" {
+		return ""
+	}
+	return s
 }
 
 func (c *client) ReadTextFile(context.Context, acp.ReadTextFileRequest) (r acp.ReadTextFileResponse, err error) {

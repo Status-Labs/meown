@@ -58,6 +58,8 @@ type Message struct {
 	Reactions      []Reaction   `json:"reactions"`
 	// Preview is added a moment after sending, if the message has a link.
 	Preview *LinkPreview `json:"preview"`
+	// Work is set on the message that shows an AI agent's progress.
+	Work *AgentWork `json:"work"`
 }
 
 // ReplyRef is a short quote of the message being replied to.
@@ -355,13 +357,15 @@ const messageCols = `m.id, m.conversation_id, m.author_id, m.body, m.client_id, 
 	   FROM reactions WHERE message_id = m.id GROUP BY emoji) x) AS reactions,
 	(SELECT json_build_object('url', p.url, 'site', p.site, 'title', p.title, 'description', p.description,
 	        'image_only', p.image_only, 'width', p.width, 'height', p.height)
-	   FROM link_previews p WHERE p.message_id = m.id) AS preview`
+	   FROM link_previews p WHERE p.message_id = m.id) AS preview,
+	(SELECT json_build_object('task_id', w.id, 'state', w.state, 'stopping', w.stop_requested)
+	   FROM agent_tasks w WHERE w.status_message_id = m.id LIMIT 1) AS work`
 
 func scanMessage(r pgx.Row) (Message, error) {
 	var m Message
-	var att, reply, reactions, preview []byte
+	var att, reply, reactions, preview, work []byte
 	if err := r.Scan(&m.ID, &m.ConversationID, &m.AuthorID, &m.Body, &m.ClientID, &m.CreatedAt, &m.EditedAt,
-		&att, &reply, &reactions, &preview); err != nil {
+		&att, &reply, &reactions, &preview, &work); err != nil {
 		return m, err
 	}
 	m.CreatedAt = m.CreatedAt.UTC()
@@ -378,6 +382,12 @@ func scanMessage(r pgx.Row) (Message, error) {
 	if preview != nil {
 		m.Preview = new(LinkPreview)
 		if err := json.Unmarshal(preview, m.Preview); err != nil {
+			return m, err
+		}
+	}
+	if work != nil {
+		m.Work = new(AgentWork)
+		if err := json.Unmarshal(work, m.Work); err != nil {
 			return m, err
 		}
 	}

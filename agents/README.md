@@ -17,7 +17,9 @@ provider and model, an API key, and instructions. Then any member can:
 - **Give it a task:** message it directly, or mention it (`@name`) in a channel it's in. A reply to
   one of its messages works too. Guests can't.
 - **Add to the task** by writing to it again while it works.
-- **Stop it** with "stop" (in a channel, "@name stop").
+- **Watch it work:** its thoughts, the tools it uses and what they answer show up live under its
+  progress message. Members can see them for 90 days; guests can't.
+- **Stop it** with the Stop button there, or by writing "stop" (in a channel, "@name stop").
 
 One message shows its progress; its answer comes as a new one. It works on one task at a time in each
 conversation, and keeps its files there for the next task. With a task, it gets the last 20 messages

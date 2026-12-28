@@ -241,14 +241,15 @@ func (s *Store) SetTaskStatusMessage(ctx context.Context, taskID, msgID int64) e
 }
 
 // StopAgentTask asks the runner to stop the agent's task in a conversation, or ends the task
-// right away if no runner has it yet (ended is true). Returns ErrNotFound if there's no task.
-func (s *Store) StopAgentTask(ctx context.Context, botID, convID int64) (t AgentTask, ended bool, err error) {
+// right away if no runner has it yet (ended is true). Returns ErrNotFound if there's no task, or
+// if taskID isn't 0 and it's another one.
+func (s *Store) StopAgentTask(ctx context.Context, botID, convID, taskID int64) (t AgentTask, ended bool, err error) {
 	var state string
 	t, err = scanTask(s.db.QueryRow(ctx, `UPDATE agent_tasks t SET stop_requested = true,
 			state = CASE WHEN state = 'queued' THEN 'stopped' ELSE state END,
 			finished_at = CASE WHEN state = 'queued' THEN now() END
-		WHERE bot_id = $1 AND conversation_id = $2 AND state IN ('queued', 'running')
-		RETURNING `+taskCols+`, t.state`, botID, convID), &state)
+		WHERE bot_id = $1 AND conversation_id = $2 AND ($3::bigint = 0 OR id = $3) AND state IN ('queued', 'running')
+		RETURNING `+taskCols+`, t.state`, botID, convID, taskID), &state)
 	return t, state == TaskStopped, err
 }
 

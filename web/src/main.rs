@@ -438,6 +438,7 @@ fn ConversationView() -> impl IntoView {
     // New messages: stay pinned to the bottom if the user was already there.
     Effect::new(move |_| {
         let _ = rows().len();
+        state.steps.track();
         if at_bottom.get_value() {
             scroll_to_bottom();
         }
@@ -893,6 +894,12 @@ fn MessageRow(msg: UiMessage, head: bool) -> impl IntoView {
     let quote = msg.reply_to.clone();
     let reactions = msg.reactions.clone();
     let body = msg.body.clone();
+    // An agent's progress: its text and state change in place.
+    let work = msg.work.clone().zip(id);
+    let progress = work.is_some();
+    let live = Memo::new(move |_| progress.then(|| state.messages.with(|all| {
+        all.get(&conv)?.iter().find(|u| u.id == id).map(|u| u.body.clone())
+    })).flatten());
     view! {
         <div class="msg" class:head=head class:mine=mine class:pending=msg.status == Status::Pending
             class:failed=msg.status == Status::Failed class:flash=move || id.is_some() && state.highlight.get() == id
@@ -919,12 +926,15 @@ fn MessageRow(msg: UiMessage, head: bool) -> impl IntoView {
                 <Show when=editing fallback={
                     let body = body.clone();
                     let edited = msg.edited;
-                    move || (!body.is_empty()).then(|| view! {
+                    move || if progress {
+                        view! { <div class="text muted">{move || live.get()}</div> }.into_any()
+                    } else { (!body.is_empty()).then(|| view! {
                         <div class="text">{linkify(state, &body)}{edited.then(|| view! { <span class="edited">" (edited)"</span> })}</div>
-                    })
+                    }).into_any() }
                 }>
                     <MessageEditor conv id=id.unwrap_or(0) body=body.clone()/>
                 </Show>
+                {work.map(|(w, id)| view! { <agents::Work conv id start=w/> })}
                 {(!msg.attachments.is_empty()).then(|| view! { <Attachments list=msg.attachments.clone()/> })}
                 {msg.preview.clone().map(|p| view! { <LinkPreview p id=id.filter(|_| mine)/> })}
                 {(!reactions.is_empty()).then(|| view! {
