@@ -79,8 +79,11 @@ step('a ref opens the task; dragging a card moves it for everyone');
 
 await a.click('.board button:text("New task")');
 await a.fill('.modal input[name=title]', 'Write a haiku');
-await a.selectOption('.modal select[name=assignee]', agent);
 await a.click('.modal button:text("Create task")');
+await a.click('.column:has-text("To do") .card:has-text("haiku")');
+await a.selectOption('.task-panel select[name=assignee]', agent);
+await a.waitForSelector('.msg:has-text("Waiting to start") .name:text-is("Helper")'); // they share no channel
+await a.click('.conversation.task button[title=Back]');
 await a.waitForSelector('.column:has-text("To do") .card:has-text("haiku")');
 const t = await runner('/claim', {});
 if (!t.context.includes('WEM-2') || !t.tasks_token) throw new Error('the agent was not told about its task');

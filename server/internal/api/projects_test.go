@@ -182,6 +182,11 @@ func TestProjects(t *testing.T) {
 	if s := runner.do("POST", "/runner/tasks/"+itoa(c.ID)+"/sync", map[string]any{"runner": "r1", "after": 0, "progress": ""}, nil); s != 410 {
 		t.Errorf("sync after losing the project: %d", s)
 	}
+	d = detail{}
+	owner.do("GET", tasks+"/2", nil, &d)
+	if f := d.Conversation.FormerMembers; len(f) != 1 || f[0].Username != "helper" {
+		t.Errorf("its comments lost their author: %+v", f)
+	}
 
 	// People can use the same tools with an API token.
 	var tok struct{ Token string }

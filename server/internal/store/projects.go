@@ -169,9 +169,13 @@ func setProjectBots(ctx context.Context, tx pgx.Tx, id int64, bots []int64) erro
 	if err != nil {
 		return err
 	}
-	// Bots that lost the project leave its tasks, which also ends what agents were doing there.
-	_, err = tx.Exec(ctx, `DELETE FROM conversation_members cm USING tasks t, users u
-		WHERE t.project_id = $1 AND cm.conversation_id = t.conversation_id AND u.id = cm.user_id AND u.is_bot AND u.id <> ALL($2)`, id, bots)
+	// Bots that lost the project leave its tasks, which also ends what agents were doing there. Their
+	// comments keep a name.
+	_, err = tx.Exec(ctx, `WITH gone AS (DELETE FROM conversation_members cm USING tasks t, users u
+		WHERE t.project_id = $1 AND cm.conversation_id = t.conversation_id AND u.id = cm.user_id AND u.is_bot AND u.id <> ALL($2)
+		RETURNING cm.conversation_id, cm.user_id)
+		INSERT INTO former_members (conversation_id, user_id, left_at) SELECT conversation_id, user_id, now() FROM gone
+		ON CONFLICT (conversation_id, user_id) DO UPDATE SET left_at = now()`, id, bots)
 	if err != nil {
 		return err
 	}

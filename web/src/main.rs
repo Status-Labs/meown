@@ -847,11 +847,14 @@ fn mention_at(text: &str, caret: usize) -> Option<(String, String)> {
 /// Quick reactions offered on hover. A full picker would cost bundle size for little gain.
 const QUICK_EMOJI: [&str; 6] = ["👍", "❤️", "😂", "🎉", "😮", "🙏"];
 
-/// Someone in your conversations, and whether they're gone from all of them.
+/// Someone in your conversations or projects, and whether they're gone from all of them.
 fn person(state: AppState, id: i64) -> Option<(User, bool)> {
     state.convs.with(|cs| {
         let find = |gone: bool| cs.iter().flat_map(|c| if gone { &c.former_members } else { &c.members }).find(|u| u.id == id);
-        find(false).map(|u| (u.clone(), false)).or_else(|| find(true).map(|u| (u.clone(), true)))
+        // Someone may comment on an open task before its list of members is loaded again.
+        let in_projects = || state.projects.with(|ps| ps.iter().flat_map(|p| &p.bots).find(|u| u.id == id).cloned())
+            .or_else(|| state.people.with(|p| p.1.iter().find(|u| u.id == id).cloned()));
+        find(false).cloned().or_else(in_projects).map(|u| (u, false)).or_else(|| find(true).map(|u| (u.clone(), true)))
     })
 }
 
