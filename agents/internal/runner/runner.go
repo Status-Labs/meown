@@ -52,6 +52,8 @@ type Event struct {
 	ID     string // tool calls: updates carry the same ID
 	Text   string
 	Status string // tool calls: pending, in_progress, completed or failed
+	Input  string // tool calls: what the tool was given, such as a command; empty if unchanged
+	Output string // tool calls: all it has answered so far; empty if unchanged
 }
 
 // Task is a running agent and its conversation.

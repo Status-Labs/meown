@@ -110,6 +110,41 @@ pub struct Message {
     pub reactions: Vec<Reaction>,
     #[serde(default)]
     pub preview: Option<Preview>,
+    #[serde(default)]
+    pub work: Option<Work>,
+}
+
+/// The AI agent's task whose progress a message shows.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Work {
+    pub task_id: i64,
+    /// queued, running, done, stopped or failed
+    pub state: String,
+    pub stopping: bool,
+}
+
+impl Work {
+    pub fn active(&self) -> bool {
+        self.state == "queued" || self.state == "running"
+    }
+}
+
+/// One thing an agent did.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Step {
+    pub seq: i32,
+    /// thought, text or tool
+    pub kind: String,
+    pub title: String,
+    pub input: String,
+    pub output: String,
+    pub status: String,
+}
+
+#[derive(Deserialize)]
+pub struct Steps {
+    pub task_id: i64,
+    pub steps: Vec<Step>,
 }
 
 /// What a message's first link leads to.
@@ -603,6 +638,14 @@ pub async fn save_agent(token: &str, ws: i64, id: Option<i64>, body: &serde_json
         None => Request::post(&format!("{}/workspaces/{ws}/agents", base())),
     };
     send(authed(req, token).json(body)).await
+}
+
+pub async fn agent_steps(token: &str, task: i64) -> Result<Steps, ApiError> {
+    send(authed(Request::get(&format!("{}/agent-tasks/{task}/steps", base())), token).build()).await
+}
+
+pub async fn stop_agent(token: &str, task: i64) -> Result<(), ApiError> {
+    send_empty(authed(Request::post(&format!("{}/agent-tasks/{task}/stop", base())), token).build()).await
 }
 
 pub async fn delete_agent(token: &str, id: i64) -> Result<(), ApiError> {

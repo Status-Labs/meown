@@ -141,6 +141,9 @@ func (a *API) routes() []route {
 			body: AgentRequest{}, resp: store.Agent{}, h: a.updateAgent},
 		{pattern: "DELETE /api/v1/agents/{id}", summary: "Remove an agent (owners). Its messages stay", auth: authUser, status: 204, h: a.deleteBot},
 
+		{pattern: "GET /api/v1/agent-tasks/{id}/steps", summary: "What an AI agent did in a task (owners and members). The id is in its message's work", auth: authUser, resp: agentSteps{}, h: a.agentTaskSteps},
+		{pattern: "POST /api/v1/agent-tasks/{id}/stop", summary: "Stop an AI agent's task (owners and members)", auth: authUser, status: 204, h: a.stopAgentTask},
+
 		// projects and tasks
 		{pattern: "GET /api/v1/projects", summary: "The projects you can use, in all your workspaces", auth: authUser, resp: projectList{}, h: a.listProjects},
 		{pattern: "POST /api/v1/workspaces/{id}/projects", summary: "Create a project (owners and members)", auth: authUser, body: CreateProjectRequest{}, resp: store.Project{}, status: 201, h: a.createProject},

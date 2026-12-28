@@ -58,7 +58,7 @@ func Run(ctx context.Context, o Options) error {
 		}
 	}
 	if o.report == 0 {
-		o.report = 2 * time.Second
+		o.report = time.Second
 	}
 	log := o.Agent.Log
 	if o.Disk == 0 {
@@ -136,6 +136,9 @@ type job struct {
 	seen   map[string]bool // this turn's steps; IDs may repeat in the next
 	doing  string
 	titles map[string]string
+	log    stepLog
+
+	sending sync.Mutex // one report of steps at a time, so an older one can't arrive last
 }
 
 func (j *job) path(s string) string { return fmt.Sprintf("/tasks/%d/%s", j.t.ID, s) }
@@ -238,6 +241,7 @@ func (j *job) work(ctx context.Context, after *int64, f *folder) error {
 			*after = in.ID
 		}
 		reason, err := j.turn(ctx, a, prompt)
+		j.flush()
 		if answer := j.answer(); answer != "" {
 			if aerr := j.m.must(context.Background(), j.path("answer"), obj{"turn": turn, "text": answer}, nil); aerr != nil {
 				return aerr
@@ -275,6 +279,7 @@ func (j *job) turn(ctx context.Context, a agent, prompt string) (reason string, 
 	j.all.Reset()
 	clear(j.seen)
 	clear(j.titles)
+	j.log.nextTurn()
 	j.mu.Unlock()
 	done := make(chan struct{})
 	go func() {
@@ -305,7 +310,7 @@ func (j *job) heartbeat(ctx context.Context, end context.CancelCauseFunc) {
 		case <-tick.C:
 		}
 		var res struct{ Stop bool }
-		_, _, err := j.m.post(ctx, j.path("sync"), obj{"after": int64(1) << 62, "progress": j.progress()}, &res)
+		err := j.report(ctx, j.progress(), &res)
 		switch {
 		case ctx.Err() != nil:
 			return
@@ -320,9 +325,50 @@ func (j *job) heartbeat(ctx context.Context, end context.CancelCauseFunc) {
 	}
 }
 
+// report sends progress and the steps that are new or changed.
+func (j *job) report(ctx context.Context, progress string, out any) error {
+	j.sending.Lock()
+	defer j.sending.Unlock()
+	j.mu.Lock()
+	steps := j.log.take()
+	j.mu.Unlock()
+	body := obj{"after": int64(1) << 62, "progress": progress}
+	if len(steps) > 0 {
+		body["steps"] = steps
+	}
+	_, retry, err := j.m.post(ctx, j.path("sync"), body, out)
+	if err != nil && retry {
+		j.mu.Lock()
+		j.log.putBack(steps)
+		j.mu.Unlock()
+	}
+	return err
+}
+
+// flush sends the steps that are left. Losing some isn't worth failing the task for.
+func (j *job) flush() {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	for {
+		j.mu.Lock()
+		left := len(j.log.changed)
+		j.mu.Unlock()
+		if left == 0 {
+			return
+		}
+		if err := j.report(ctx, "", &struct{}{}); err != nil {
+			if !errors.Is(err, errGone) {
+				j.o.Agent.Log.Warn("can't report the last steps", "task", j.t.ID, "err", err)
+			}
+			return
+		}
+	}
+}
+
 func (j *job) event(e runner.Event) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
+	j.log.add(e)
 	switch e.Kind {
 	case "text":
 		j.text.WriteString(e.Text)

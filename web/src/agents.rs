@@ -290,3 +290,75 @@ fn AgentForm(ws: i64, agent: Option<Agent>, done: Callback<()>) -> impl IntoView
         </Modal>
     }
 }
+
+/// Under an agent's progress message: a button to stop it, and what it's doing step by step.
+#[component]
+pub fn Work(conv: i64, id: i64, start: api::Work) -> impl IntoView {
+    let state = expect_context::<AppState>();
+    let task = start.task_id;
+    // Guests can't watch or stop agents.
+    let guest = state.convs.with_untracked(|cs| cs.iter().find(|c| c.id == conv).and_then(|c| c.workspace_id))
+        .is_some_and(|w| state.workspaces.with_untracked(|ws| ws.iter().any(|x| x.id == w && x.role == "guest")));
+    if guest {
+        return ().into_any();
+    }
+    let open = RwSignal::new(start.active());
+    let work = Memo::new(move |_| {
+        state.messages.with(|all| all.get(&conv)?.iter().find(|u| u.id == Some(id)).and_then(|u| u.work.clone())).unwrap_or(start.clone())
+    });
+    Effect::new(move |_| if open.get() { state.load_steps(task) });
+    let seqs = move || state.steps.with(|all| all.get(&task).map(|l| l.keys().copied().collect::<Vec<_>>()).unwrap_or_default());
+    view! {
+        <div class="work">
+            <div class="work-bar">
+                <button class="stop" hidden=move || !work.with(api::Work::active) disabled=move || work.with(|w| w.stopping)
+                    on:click=move |_| state.stop_agent(task)>{move || if work.with(|w| w.stopping) { "Stopping…" } else { "Stop" }}</button>
+                <button class="link small" aria-expanded=move || open.get().to_string() on:click=move |_| open.update(|o| *o = !*o)>
+                    {move || if open.get() { "Hide steps" } else { "Show steps" }}
+                </button>
+            </div>
+            <Show when=move || open.get()>
+                <div class="steps"><div>
+                    <p class="muted small" hidden=move || !seqs().is_empty()>
+                        {move || if work.with(api::Work::active) { "Nothing yet." } else { "No steps were recorded." }}
+                    </p>
+                    <For each=seqs key=|s| *s let:seq><StepRow task seq/></For>
+                </div></div>
+            </Show>
+        </div>
+    }.into_any()
+}
+
+#[component]
+fn StepRow(task: i64, seq: i32) -> impl IntoView {
+    let state = expect_context::<AppState>();
+    let step = Memo::new(move |_| state.steps.with(|all| all.get(&task)?.get(&seq).cloned()));
+    let part = move |f: fn(&api::Step) -> &String| step.with(|s| s.as_ref().map(|s| f(s).clone()).unwrap_or_default());
+    let kind = step.with_untracked(|s| s.as_ref().map(|s| s.kind.clone()).unwrap_or_default());
+    if kind != "tool" {
+        return view! {
+            <div class="step" class:thought=kind == "thought">
+                {(kind == "thought").then(|| view! { <span class="step-kind">"Thinking"</span> })}
+                <div class="text">{move || part(|s| &s.output).trim().to_string()}</div>
+            </div>
+        }.into_any();
+    }
+    let mark = move || match part(|s| &s.status).as_str() {
+        "completed" => "✓",
+        "failed" => "✗",
+        _ => "…",
+    };
+    view! {
+        <details class="step tool" class:failed=move || part(|s| &s.status) == "failed">
+            <summary>
+                <span class="mark">{mark}</span>
+                <span class="step-title">{move || {
+                    let (title, input) = (part(|s| &s.title), part(|s| &s.input));
+                    if title.is_empty() { input } else { title }
+                }}</span>
+            </summary>
+            <pre hidden=move || part(|s| &s.input).is_empty()>{move || part(|s| &s.input)}</pre>
+            <pre class="muted" hidden=move || part(|s| &s.output).is_empty()>{move || part(|s| &s.output)}</pre>
+        </details>
+    }.into_any()
+}

@@ -160,7 +160,7 @@ Errors: `{"error":{"code","message"}}`. The machine-readable version is `/api/v1
 | GET / POST | /api/v1/conversations/{id}/commands | slash commands here; run `{command, text}` → `{message}` (the bot's reply, if any) |
 | GET / POST | /api/v1/workspaces/{id}/agents | AI agents: list; owner creates `{username, display_name?, agent, provider, model, api_key, instructions?, time_limit_minutes?}` |
 | PUT / DELETE | /api/v1/agents/{id} | owner changes an agent (`api_key` optional), or removes it |
-| GET | /api/v1/events | WebSocket, `?token=`; events `message.created`, `conversation.created`, `conversation.updated`, `workspace.joined`, `workspace.left`, `user.updated`, `message.updated`, `message.deleted`, `conversation.read`, `typing`, `presence` |
+| GET | /api/v1/events | WebSocket, `?token=`; events `message.created`, `conversation.created`, `conversation.updated`, `workspace.joined`, `workspace.left`, `user.updated`, `agent.steps`, `message.updated`, `message.deleted`, `conversation.read`, `typing`, `presence` |
 
 ## Server settings
 Environment variables for `meown-server` (the NixOS module sets these from `services.meown.*`):

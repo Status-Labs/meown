@@ -24,6 +24,7 @@ type fakeMeown struct {
 	flaky    int     // answer this many requests with 503 first
 	followUp []input // arrive before the first finish
 	answers  []string
+	steps    map[float64]string // by seq
 	finish   map[string]any
 	ended    chan struct{}
 }
@@ -62,6 +63,14 @@ func (f *fakeMeown) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.flaky--
 		w.WriteHeader(503)
 	case op == "sync":
+		steps, _ := body["steps"].([]any)
+		for _, s := range steps {
+			m := s.(map[string]any)
+			if f.steps == nil {
+				f.steps = map[float64]string{}
+			}
+			f.steps[m["seq"].(float64)] = m["kind"].(string) + ":" + m["title"].(string) + m["output"].(string)
+		}
 		reply(obj{"stop": f.stop, "inputs": more})
 	case op == "answer":
 		f.answers = append(f.answers, body["text"].(string))
@@ -140,6 +149,10 @@ func TestAnswersAndFollowUps(t *testing.T) {
 	wait(t, f.ended)
 	if strings.Join(f.answers, "|") != "It's 42|It's 42" || f.finish["state"] != "done" || f.finish["after"] != 2.0 {
 		t.Errorf("answers %q, finish %v", f.answers, f.finish)
+	}
+	// All steps are there before the task ends.
+	if len(f.steps) != 6 || f.steps[1] != "text:Let me look." || f.steps[2] != "tool:ls" || f.steps[6] != "text:It's 42" {
+		t.Errorf("steps %v", f.steps)
 	}
 	if len(a.prompts) != 2 || !strings.Contains(a.prompts[0], "@ann: earlier") || !strings.HasSuffix(a.prompts[0], "@ann: count\n") || a.prompts[1] != "@bob: and sort\n" {
 		t.Errorf("prompts %q", a.prompts)

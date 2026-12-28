@@ -198,13 +198,42 @@ func TestAgents(t *testing.T) {
 	send(member, "@helper once more")
 	c = claim()
 	task, after = "/runner/tasks/"+itoa(c.ID), c.Inputs[0].ID
-	send(member, "Stop @helper")
+	// What it does can be watched by members, but not by guests, who can read the channel too.
+	watch, stop := "/agent-tasks/"+itoa(c.ID)+"/steps", "/agent-tasks/"+itoa(c.ID)+"/stop"
+	for _, out := range []string{"a", "a\x00b"} { // the second replaces the first
+		if s := runner.do("POST", task+"/sync", map[string]any{"runner": "r1", "after": after, "steps": []map[string]any{
+			{"seq": 2, "kind": "tool", "title": "ls", "input": "ls -l", "output": out, "status": "completed"}, {"seq": 1, "kind": "thought", "output": "hm"},
+			{"seq": 3, "kind": "nonsense"}}}, nil); s != 200 {
+			t.Fatalf("steps: %d", s)
+		}
+	}
+	var did struct{ Steps []store.AgentStep }
+	if s := member.do("GET", watch, nil, &did); s != 200 || len(did.Steps) != 2 || did.Steps[0].Output != "hm" || did.Steps[1].Output != "ab" {
+		t.Fatalf("watch: %d %+v", s, did)
+	}
+	outsider := signup(t, srv, "outsider")
+	for name, c := range map[string]*client{"guest": guest, "outsider": outsider} {
+		if a, b := c.do("GET", watch, nil, nil), c.do("POST", stop, nil, nil); a != 404 || b != 404 {
+			t.Errorf("%s: watch %d, stop %d", name, a, b)
+		}
+	}
+	if s := member.do("POST", stop, nil, nil); s != 204 {
+		t.Fatalf("stop: %d", s)
+	}
 	said("Only members", "Finished", "forty-two", "Stopped before", "I'm not working", "Stopping")
 	if report("still going"); !sync.Stop {
 		t.Fatal("runner wasn't told to stop")
 	}
 	finish("stopped")
 	said("Only members", "Finished", "forty-two", "Stopped before", "I'm not working", "Stopped (5s)")
+	var ms struct{ Messages []store.Message }
+	member.do("GET", conv+"/messages", nil, &ms)
+	if w := ms.Messages[len(ms.Messages)-1].Work; w == nil || w.TaskID != c.ID || w.State != "stopped" || !w.Stopping {
+		t.Errorf("the message's work: %+v", w)
+	}
+	if s := member.do("POST", stop, nil, nil); s != 204 {
+		t.Errorf("stopping it twice: %d", s)
+	}
 
 	// Changes: the key stays unless it's replaced, and belongs to its provider.
 	put := "/agents/" + itoa(ag.ID)
