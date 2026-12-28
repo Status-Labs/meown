@@ -104,6 +104,9 @@ func (s *Store) MarkRead(ctx context.Context, convID, userID, msgID int64) (int6
 	var last int64
 	err := s.db.QueryRow(ctx, `UPDATE conversation_members SET last_read_id = GREATEST(last_read_id, $3)
 		WHERE conversation_id = $1 AND user_id = $2 RETURNING last_read_id`, convID, userID, msgID).Scan(&last)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return msgID, nil // reading a task without following it
+	}
 	return last, err
 }
 

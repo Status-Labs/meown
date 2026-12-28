@@ -158,7 +158,7 @@ impl Message {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Conversation {
     pub id: i64,
-    /// "dm" or "channel"
+    /// "dm", "channel" or "task"
     pub kind: String,
     #[serde(default)]
     pub workspace_id: Option<i64>,
@@ -181,6 +181,13 @@ pub struct Conversation {
 impl Conversation {
     pub fn is_channel(&self) -> bool {
         self.kind == "channel"
+    }
+    pub fn is_dm(&self) -> bool {
+        self.kind == "dm"
+    }
+    /// The discussion of a task; its name is the task's ref, like WEM-12.
+    pub fn is_task(&self) -> bool {
+        self.kind == "task"
     }
 }
 
@@ -362,7 +369,7 @@ struct Conversations {
 }
 
 pub async fn conversations(token: &str) -> Result<Vec<Conversation>, ApiError> {
-    send::<Conversations>(authed(Request::get(&format!("{}/conversations", base())), token).build())
+    send::<Conversations>(authed(Request::get(&format!("{}/conversations?tasks=1", base())), token).build())
         .await
         .map(|c| c.conversations)
 }
@@ -628,4 +635,100 @@ pub async fn get_invite(token: &str, code: &str) -> Result<Invite, ApiError> {
 pub async fn accept_invite(token: &str, code: &str) -> Result<Workspace, ApiError> {
     let code = js_sys::encode_uri_component(code);
     send(authed(Request::post(&format!("{}/invites/{code}/accept", base())), token).build()).await
+}
+
+// ---- projects and tasks ----
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Project {
+    pub id: i64,
+    pub workspace_id: i64,
+    /// Starts its tasks' refs, like WEM-12.
+    pub key: String,
+    pub name: String,
+    pub archived: bool,
+    /// The bots and AI agents that can use it.
+    pub bots: Vec<User>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Task {
+    pub id: i64,
+    pub project_id: i64,
+    pub number: i64,
+    #[serde(rename = "ref")]
+    pub key: String,
+    pub conversation_id: i64,
+    pub title: String,
+    pub body: String,
+    pub status: String,
+    pub priority: String,
+    pub assignee: Option<User>,
+    pub created_by: User,
+    pub source: Option<TaskSource>,
+    pub created_at: String,
+    pub updated_at: String,
+    pub closed_at: Option<String>,
+}
+
+/// The message a task was made from.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct TaskSource {
+    pub conversation_id: i64,
+    pub message_id: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct TaskEvent {
+    pub actor: User,
+    /// Each changed field, with its old and new value.
+    pub change: std::collections::BTreeMap<String, (Option<String>, Option<String>)>,
+    pub created_at: String,
+}
+
+#[derive(Deserialize)]
+pub struct TaskDetail {
+    pub task: Task,
+    pub history: Vec<TaskEvent>,
+    pub conversation: Conversation,
+}
+
+#[derive(Deserialize)]
+struct Projects {
+    projects: Vec<Project>,
+}
+
+#[derive(Deserialize)]
+struct Tasks {
+    tasks: Vec<Task>,
+}
+
+pub async fn projects(token: &str) -> Result<Vec<Project>, ApiError> {
+    send::<Projects>(authed(Request::get(&format!("{}/projects", base())), token).build()).await.map(|p| p.projects)
+}
+
+/// Changes the project `id`, or creates one in the workspace.
+pub async fn save_project(token: &str, ws: i64, id: Option<i64>, body: &serde_json::Value) -> Result<Project, ApiError> {
+    let req = match id {
+        Some(id) => Request::patch(&format!("{}/projects/{id}", base())),
+        None => Request::post(&format!("{}/workspaces/{ws}/projects", base())),
+    };
+    send(authed(req, token).json(body)).await
+}
+
+pub async fn tasks(token: &str, project: i64) -> Result<Vec<Task>, ApiError> {
+    send::<Tasks>(authed(Request::get(&format!("{}/projects/{project}/tasks", base())), token).build()).await.map(|t| t.tasks)
+}
+
+pub async fn task(token: &str, project: i64, number: i64) -> Result<TaskDetail, ApiError> {
+    send(authed(Request::get(&format!("{}/projects/{project}/tasks/{number}", base())), token).build()).await
+}
+
+/// Changes a task, or creates one in the project.
+pub async fn save_task(token: &str, project: i64, number: Option<i64>, body: &serde_json::Value) -> Result<Task, ApiError> {
+    let req = match number {
+        Some(n) => Request::patch(&format!("{}/projects/{project}/tasks/{n}", base())),
+        None => Request::post(&format!("{}/projects/{project}/tasks", base())),
+    };
+    send(authed(req, token).json(body)).await
 }

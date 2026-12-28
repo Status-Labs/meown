@@ -13,6 +13,7 @@ const (
 	authUser                    // a session, or an API token (read scope for GET, write scope otherwise)
 	authSession                 // a session only: managing API tokens, logging out
 	authRunner                  // an agent runner, with the server's runner token
+	authMCP                     // authUser, or an agent's token for the task it's working on
 )
 
 // route is one endpoint: how to serve it and how to document it. Routes() and the
@@ -84,7 +85,8 @@ func (a *API) routes() []route {
 		{pattern: "DELETE /api/v1/tokens/{id}", summary: "Revoke an API token", auth: authSession, status: 204, h: a.revokeToken},
 
 		// conversations and messages
-		{pattern: "GET /api/v1/conversations", summary: "Your DMs and channels, most recently active first, with unread counts", auth: authUser, resp: conversationList{}, h: a.conversations},
+		{pattern: "GET /api/v1/conversations", summary: "Your DMs and channels, most recently active first, with unread counts", auth: authUser,
+			query: []param{{"tasks", "1 to include the discussions of tasks you follow"}}, resp: conversationList{}, h: a.conversations},
 		{pattern: "POST /api/v1/dms", summary: "Open (or create) a DM with a user", auth: authUser, body: UsernameRequest{}, resp: store.Conversation{}, h: a.openDM},
 		{pattern: "GET /api/v1/conversations/{id}/messages", summary: "Messages, ascending. Default: the latest page", auth: authUser,
 			query: []param{{"before", "messages older than this id"}, {"after", "messages newer than this id (catch-up)"},
@@ -139,6 +141,16 @@ func (a *API) routes() []route {
 			body: AgentRequest{}, resp: store.Agent{}, h: a.updateAgent},
 		{pattern: "DELETE /api/v1/agents/{id}", summary: "Remove an agent (owners). Its messages stay", auth: authUser, status: 204, h: a.deleteBot},
 
+		// projects and tasks
+		{pattern: "GET /api/v1/projects", summary: "The projects you can use, in all your workspaces", auth: authUser, resp: projectList{}, h: a.listProjects},
+		{pattern: "POST /api/v1/workspaces/{id}/projects", summary: "Create a project (owners and members)", auth: authUser, body: CreateProjectRequest{}, resp: store.Project{}, status: 201, h: a.createProject},
+		{pattern: "PATCH /api/v1/projects/{id}", summary: "Change a project's name or bots, or archive it (owners and members)", auth: authUser, body: UpdateProjectRequest{}, resp: store.Project{}, h: a.updateProject},
+		{pattern: "GET /api/v1/projects/{id}/tasks", summary: "A project's tasks: open ones by priority, then the latest closed ones", auth: authUser, resp: taskList{}, h: a.listTasks},
+		{pattern: "POST /api/v1/projects/{id}/tasks", summary: "Create a task. Assigning it to an AI agent starts the agent", auth: authUser, body: CreateTaskRequest{}, resp: store.Task{}, status: 201, h: a.createTask},
+		{pattern: "GET /api/v1/projects/{id}/tasks/{number}", summary: "A task with its history and discussion. Comment by sending messages to the discussion", auth: authUser, resp: taskDetail{}, h: a.getTask},
+		{pattern: "PATCH /api/v1/projects/{id}/tasks/{number}", summary: "Change a task", auth: authUser, body: store.TaskInput{}, resp: store.Task{}, h: a.updateTask},
+		{pattern: "POST /api/v1/mcp", summary: "Your projects and tasks as an MCP server (Streamable HTTP), for AI tools. Use an API token", auth: authMCP, body: map[string]any{}, resp: map[string]any{}, h: a.mcp},
+
 		// for agent runners
 		{pattern: "POST /api/v1/runner/claim", summary: "Wait for a task (up to 25 s); 204 if there is none", auth: authRunner, body: ClaimRequest{}, resp: runnerTask{}, h: a.claimTask},
 		{pattern: "POST /api/v1/runner/tasks/{id}/sync", summary: "Report progress and get new messages; at least every 30 s, or the task is failed", auth: authRunner,
@@ -161,6 +173,8 @@ func (a *API) Routes(mux *http.ServeMux) {
 			h = a.authed(a.sessionOnly(h))
 		case authRunner:
 			h = a.runnerOnly(h)
+		case authMCP:
+			h = a.agentOr(h, a.authed(h))
 		}
 		mux.HandleFunc(rt.pattern, h)
 	}

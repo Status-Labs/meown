@@ -118,15 +118,19 @@ pub fn Agents(ws: i64) -> impl IntoView {
 }
 
 /// A labelled part of the form. Taking a built view keeps the bundle small.
-fn field(label: &'static str, control: AnyView) -> AnyView {
+pub fn field(label: &'static str, control: AnyView) -> AnyView {
     view! { <label class="field">{label}{control}</label> }.into_any()
 }
 
-fn input(name: &'static str, max: &'static str, placeholder: String, value: String) -> AnyView {
+pub fn input(name: &'static str, max: &'static str, placeholder: String, value: String) -> AnyView {
     view! { <input name=name maxlength=max placeholder=placeholder value=value /> }.into_any()
 }
 
-fn select(name: &'static str, options: Vec<(String, &'static str)>, selected: String, pick: impl Fn(String) + 'static) -> AnyView {
+pub fn select(name: &'static str, options: Vec<(String, String)>, selected: String, pick: impl Fn(String) + 'static) -> AnyView {
+    select_box(name, options, selected, Box::new(pick))
+}
+
+fn select_box(name: &'static str, options: Vec<(String, String)>, selected: String, pick: Box<dyn Fn(String)>) -> AnyView {
     let options = options.into_iter()
         .map(|(v, label)| {
             let on = v == selected;
@@ -239,7 +243,7 @@ fn AgentForm(ws: i64, agent: Option<Agent>, done: Callback<()>) -> impl IntoView
         if !ps.contains(&prov.get_untracked().as_str()) {
             prov.set(ps[0].into());
         }
-        select("provider", ps.iter().map(|p| (p.to_string(), provider(p).0)).collect(), prov.get_untracked(), move |p| prov.set(p))
+        select("provider", ps.iter().map(|p| (p.to_string(), provider(p).0.to_string())).collect(), prov.get_untracked(), move |p| prov.set(p))
     };
     let title = if id.is_some() { format!("Edit @{username}") } else { "New agent".into() };
 
@@ -251,7 +255,7 @@ fn AgentForm(ws: i64, agent: Option<Agent>, done: Callback<()>) -> impl IntoView
                     {id.is_none().then(|| field("Username", input("username", "32", "research".into(), String::new())))}
                 </div>
                 <div class="pair">
-                    {field("Agent", select("agent", KINDS.map(|k| (k.0.to_string(), k.1)).into(), kind.get_untracked(), move |k| kind.set(k)))}
+                    {field("Agent", select("agent", KINDS.map(|k| (k.0.to_string(), k.1.to_string())).into(), kind.get_untracked(), move |k| kind.set(k)))}
                     {field("Provider", providers.into_any())}
                 </div>
                 {model_and_key.into_any()}
@@ -267,7 +271,7 @@ fn AgentForm(ws: i64, agent: Option<Agent>, done: Callback<()>) -> impl IntoView
                     }>"Connect an app"</button>
                     <span class="muted small">"For apps with an MCP server, like Shyup. Everyone who can give this agent tasks can use the app through it."</span>
                 </div>
-                {field("Stop a task after", select("limit", LIMITS.map(|l| (l.0.to_string(), l.1)).into(), limit.to_string(), |_| ()))}
+                {field("Stop a task after", select("limit", LIMITS.map(|l| (l.0.to_string(), l.1.to_string())).into(), limit.to_string(), |_| ()))}
                 {(!channels.is_empty()).then(|| view! {
                     <div class="field">"Add to channels"
                         <div class="checklist">{channels}</div>

@@ -53,10 +53,11 @@ async function agent(name, kind, provider, extra) {
     assert.fail(`${username}: no ${re} in ${JSON.stringify(all.map((m) => m.body))}`);
   };
   const next = async () => { seen = Math.max(seen, ...(await said()).map((m) => m.id)); };
-  return { say: (body) => call("POST", `/conversations/${dm.id}/messages`, { body }), until, next };
+  return { id: a.id, username, say: (body) => call("POST", `/conversations/${dm.id}/messages`, { body }), until, next };
 }
 
 async function basics(username, kind, provider) {
+  const name = username.replace("_dev", "");
   const a = await agent(username, kind, provider, { instructions: "Be brief.", connections });
   await a.say("RUN: echo made-by-$((40+2)) | tee note.txt");
   await a.until(/made-by-42/);
@@ -77,6 +78,19 @@ async function basics(username, kind, provider) {
   await a.say("NOTES: ?"); // its notes come with the next task
   await a.until(/likes-tea-42/);
   await a.until(/^Finished/);
+  // A task on a project's board: giving it to the agent starts it, and it closes the task itself.
+  const project = await call("POST", `/workspaces/${ws.id}/projects`, { key: name.toUpperCase(), name, bot_ids: [a.id] });
+  const path = `/projects/${project.id}/tasks`;
+  await call("POST", path, { title: "Close this", body: `CLOSE: ${project.key}-1`, assignee: a.username });
+  for (let i = 0; ; i++) {
+    const { task, history } = await call("GET", path + "/1");
+    if (task.status === "done") {
+      assert.deepEqual(history.map((h) => [h.actor.username, h.change.status[1]]), [[a.username, "doing"], [a.username, "done"]]);
+      break;
+    }
+    assert(i < 300, `${username} left its task ${task.status}`);
+    await new Promise((r) => setTimeout(r, 200));
+  }
   console.log("ok", username, kind, provider);
   return a;
 }

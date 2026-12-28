@@ -75,7 +75,7 @@ type Reaction struct {
 
 type Conversation struct {
 	ID          int64   `json:"id"`
-	Kind        string  `json:"kind"` // "dm" or "channel"
+	Kind        string  `json:"kind"` // "dm", "channel", or "task" (named by its ref, like WEM-12)
 	WorkspaceID *int64  `json:"workspace_id"`
 	Name        *string `json:"name"`
 	Private     bool    `json:"private"`
@@ -270,13 +270,16 @@ func scanConversationInto(r pgx.Row, c *Conversation, extra ...any) error {
 	return nil
 }
 
-// Conversations lists the user's conversations, most recently active first.
-func (s *Store) Conversations(ctx context.Context, userID int64) ([]Conversation, error) {
+// Conversations lists the user's conversations, most recently active first. With tasks, it has the
+// tasks they follow too, except ones that closed a while ago.
+func (s *Store) Conversations(ctx context.Context, userID int64, tasks bool) ([]Conversation, error) {
 	rows, err := s.db.Query(ctx, `SELECT `+conversationCols+`, me.last_read_id,
 		(SELECT count(*) FROM (SELECT 1 FROM messages u WHERE u.conversation_id = c.id AND u.id > me.last_read_id
 		   AND u.author_id <> $1 AND u.deleted_at IS NULL LIMIT 100) x)::int
 		FROM conversations c JOIN conversation_members me ON me.conversation_id = c.id AND me.user_id = $1
-		ORDER BY COALESCE(c.last_message_at, c.created_at) DESC, c.id DESC`, userID)
+		WHERE c.kind <> 'task' OR $2 AND (c.last_message_at > now() - interval '14 days'
+			OR EXISTS (SELECT 1 FROM tasks t WHERE t.conversation_id = c.id AND t.closed_at IS NULL))
+		ORDER BY COALESCE(c.last_message_at, c.created_at) DESC, c.id DESC`, userID, tasks)
 	if err != nil {
 		return nil, err
 	}
@@ -329,10 +332,13 @@ func (s *Store) MemberIDs(ctx context.Context, conversationID int64) ([]int64, e
 	return pgx.CollectRows(rows, pgx.RowTo[int64])
 }
 
+// IsMember reports whether the user can read a conversation: they're in it, or it's about a task they can use.
 func (s *Store) IsMember(ctx context.Context, conversationID, userID int64) (bool, error) {
 	var ok bool
 	err := s.db.QueryRow(ctx,
-		`SELECT EXISTS (SELECT 1 FROM conversation_members WHERE conversation_id = $1 AND user_id = $2)`,
+		`SELECT EXISTS (SELECT 1 FROM conversation_members WHERE conversation_id = $1 AND user_id = $2)
+			OR EXISTS (SELECT 1 FROM conversations c JOIN workspace_members wm ON wm.workspace_id = c.workspace_id AND wm.user_id = $2
+				WHERE c.id = $1 AND `+taskAccess+`)`,
 		conversationID, userID).Scan(&ok)
 	return ok, err
 }

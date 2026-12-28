@@ -63,6 +63,9 @@ func (a *API) checkConnections(w http.ResponseWriter, r *http.Request, req *[]Co
 		if !connectionRE.MatchString(c.Name) {
 			return bad("a connection's name can have a-z, 0-9, - and _, such as shyup")
 		}
+		if c.Name == "meown" {
+			return bad("agents already have Meown's own tools; pick another name")
+		}
 		if seen[c.Name] {
 			return bad("two connections are called " + c.Name)
 		}

@@ -22,6 +22,10 @@ pub enum Dialog {
     AddPeople(i64),
     /// A workspace's AI agents.
     Agents(i64),
+    /// Create a project in a workspace, or change one.
+    Project(i64, Option<api::Project>),
+    /// Create a task.
+    NewTask(crate::projects::Draft),
     /// Your name and photo.
     Profile,
     /// Search message text (with an initial query).
@@ -62,6 +66,8 @@ pub fn Dialogs() -> impl IntoView {
             Dialog::Members(ws) => view! { <Members ws/> }.into_any(),
             Dialog::AddPeople(conv) => view! { <AddPeople conv/> }.into_any(),
             Dialog::Agents(ws) => view! { <crate::agents::Agents ws/> }.into_any(),
+            Dialog::Project(ws, project) => view! { <crate::projects::ProjectForm ws project/> }.into_any(),
+            Dialog::NewTask(draft) => view! { <crate::projects::NewTask draft/> }.into_any(),
             Dialog::Profile => view! { <Profile/> }.into_any(),
             Dialog::Search(q) => view! { <Search initial=q/> }.into_any(),
         })
@@ -644,7 +650,7 @@ fn Search(initial: String) -> impl IntoView {
     });
     let label = move |conv: i64| {
         state.convs.with(|cs| cs.iter().find(|c| c.id == conv).map(|c| {
-            if c.is_channel() { crate::channel_label(c) } else { crate::other_member(c, state.me()).display_name }
+            if c.is_task() { c.name.clone().unwrap_or_default() } else if c.is_channel() { crate::channel_label(c) } else { crate::other_member(c, state.me()).display_name }
         })).unwrap_or_default()
     };
     view! {
