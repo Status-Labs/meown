@@ -78,6 +78,7 @@ const know = http.createServer(async (req, res) => {
     ? { email: 'agents@acme.test', role: 'member', kind: 'bot' } : { id: 'abc', grants: ['ann@acme.test'], team: false }));
 });
 await new Promise(r => know.listen(0, '127.0.0.1', r));
+know.unref(); // so it doesn't keep this test from ending
 await a.click('.modal button:text("Save sessions to OpenKnow")');
 await a.fill('input[name=url]', `http://127.0.0.1:${know.address().port}`);
 await a.fill('input[name=token]', 'okt_test_0123456789');
