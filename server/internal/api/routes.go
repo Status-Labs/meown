@@ -141,6 +141,11 @@ func (a *API) routes() []route {
 			body: AgentRequest{}, resp: store.Agent{}, h: a.updateAgent},
 		{pattern: "DELETE /api/v1/agents/{id}", summary: "Remove an agent (owners). Its messages stay", auth: authUser, status: 204, h: a.deleteBot},
 
+		{pattern: "GET /api/v1/workspaces/{id}/openknow", summary: "Where a workspace saves what its AI agents did, and who can read it there (owners)", auth: authUser, resp: openKnowSettings{}, h: a.getOpenKnow},
+		{pattern: "PUT /api/v1/workspaces/{id}/openknow", summary: "Connect OpenKnow, or change who can read the agents' sessions, saved ones too (owners)", auth: authUser,
+			body: OpenKnowRequest{}, resp: openKnowSettings{}, h: a.setOpenKnow},
+		{pattern: "DELETE /api/v1/workspaces/{id}/openknow", summary: "Disconnect OpenKnow (owners). Saved sessions stay there, with their readers", auth: authUser, status: 204, h: a.deleteOpenKnow},
+
 		{pattern: "GET /api/v1/agent-tasks/{id}/steps", summary: "What an AI agent did in a task (owners and members). The id is in its message's work", auth: authUser, resp: agentSteps{}, h: a.agentTaskSteps},
 		{pattern: "POST /api/v1/agent-tasks/{id}/stop", summary: "Stop an AI agent's task (owners and members)", auth: authUser, status: 204, h: a.stopAgentTask},
 

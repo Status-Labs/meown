@@ -38,15 +38,26 @@ pub fn Agents(ws: i64) -> impl IntoView {
     let err = RwSignal::new(None::<String>);
     // The form, when open: for a new agent (None) or one to change.
     let form = RwSignal::new(None::<Option<Agent>>);
+    let sessions = RwSignal::new(None::<api::OpenKnowSettings>);
+    let show_sessions = RwSignal::new(false);
     let owner = state.workspaces.with_untracked(|w| w.iter().any(|w| w.id == ws && w.role == "owner"));
     let load = move || {
         let Some(token) = state.token() else { return };
+        let t = token.clone();
         spawn_local(async move {
-            match api::agents(&token, ws).await {
+            match api::agents(&t, ws).await {
                 Ok(a) => list.set(Some(a)),
                 Err(e) => show_err(state, err, e),
             }
         });
+        if owner {
+            spawn_local(async move {
+                match api::openknow(&token, ws).await {
+                    Ok(s) => sessions.set(Some(s)),
+                    Err(e) => show_err(state, err, e),
+                }
+            });
+        }
     };
     load();
     let message = move |username: String| {
@@ -65,11 +76,18 @@ pub fn Agents(ws: i64) -> impl IntoView {
     };
     let done = Callback::new(move |()| {
         form.set(None);
+        show_sessions.set(false);
         load();
     });
 
-    move || match form.get() {
-        Some(agent) => view! { <AgentForm ws agent done/> }.into_any(),
+    move || if show_sessions.get() {
+        let now = sessions.get_untracked().and_then(|s| s.openknow.map(|o| (o, s.updating)));
+        view! { <OpenKnowForm ws now done/> }.into_any()
+    } else { match form.get() {
+        Some(agent) => {
+            let connected = sessions.with_untracked(|s| s.as_ref().is_some_and(|s| s.openknow.is_some()));
+            view! { <AgentForm ws agent connected done/> }.into_any()
+        }
         None => view! {
             <Modal title="AI agents">
                 <div class="stack">
@@ -81,7 +99,7 @@ pub fn Agents(ws: i64) -> impl IntoView {
                                 {l.agents.into_iter().map(|a| {
                                     let user = api::User { id: a.id, username: a.username.clone(), display_name: a.display_name.clone(), avatar: a.avatar.clone(), bot: true };
                                     let username = a.username.clone();
-                                    let about = format!("@{} · {} · {}", a.username, kind_name(&a.agent), a.model);
+                                    let about = format!("@{} · {} · {}", a.username, kind_name(&a.agent), a.model) + if a.openknow { " · saved to OpenKnow" } else { "" };
                                     let name = a.display_name.clone();
                                     view! {
                                         <li>
@@ -110,10 +128,86 @@ pub fn Agents(ws: i64) -> impl IntoView {
                             </details>
                         }
                     })}
+                    {move || sessions.get().map(|s| view! {
+                        <button class="ghost" on:click=move |_| show_sessions.set(true)>
+                            {if s.openknow.is_some() { "OpenKnow: who can read sessions" } else { "Save sessions to OpenKnow" }}
+                        </button>
+                    })}
                     <ErrorLine err/>
                 </div>
             </Modal>
         }.into_any(),
+    }}
+}
+
+/// Connects the workspace to OpenKnow, and sets who can read its agents' sessions there.
+#[component]
+fn OpenKnowForm(ws: i64, now: Option<(api::OpenKnow, u32)>, done: Callback<()>) -> impl IntoView {
+    let state = expect_context::<AppState>();
+    let err = RwSignal::new(None::<String>);
+    let sure = RwSignal::new(false);
+    let form = NodeRef::<html::Form>::new();
+    let connected = now.is_some();
+    let updating = now.as_ref().map_or(0, |n| n.1);
+    let old = now.map(|n| n.0);
+    let team = old.as_ref().is_some_and(|o| o.team);
+    let (url, readers, key) = old.map_or_else(|| (String::new(), String::new(), "okt_…".into()),
+        |o| (o.url, o.readers.join("\n"), format!("Keep the token of {} (…{})", o.account, o.token_hint)));
+    let submit = move |e: ev::SubmitEvent| {
+        e.prevent_default();
+        let (Some(token), Some(form)) = (state.token(), form.get_untracked()) else { return };
+        let Ok(data) = web_sys::FormData::new_with_form(&form) else { return };
+        let text = |name: &str| data.get(name).as_string().unwrap_or_default();
+        let list = text("readers");
+        let body = serde_json::json!({
+            "url": text("url"), "token": text("token"), "team": data.has("team"),
+            "readers": list.split([',', ' ', '\n', '\r']).filter(|r| !r.is_empty()).collect::<Vec<_>>(),
+        });
+        err.set(None);
+        spawn_local(async move {
+            match api::save_openknow(&token, ws, &body).await {
+                Ok(_) => done.run(()),
+                Err(e) => show_err(state, err, e),
+            }
+        });
+    };
+    let remove = move |_| {
+        let Some(token) = state.token() else { return };
+        if !sure.get_untracked() {
+            sure.set(true);
+            return;
+        }
+        spawn_local(async move {
+            match api::delete_openknow(&token, ws).await {
+                Ok(()) => done.run(()),
+                Err(e) => show_err(state, err, e),
+            }
+        });
+    };
+    view! {
+        <Modal title="Sessions on OpenKnow">
+            <form class="stack" node_ref=form on:submit=submit autocomplete="off">
+                <p class="muted small">"Saves what agents were asked, thought and did, for the agents you turn it on for. That includes tasks from direct messages and private channels."</p>
+                {field("OpenKnow address", input("url", "500", "https://openknow.example.com".into(), url))}
+                {field("A bot's token", view! { <input name="token" type="password" autocomplete="new-password" placeholder=key /> }.into_any())}
+                {field("Who can read them: email addresses, one on each line", view! {
+                    <textarea name="readers" rows="4" placeholder="ann@example.com">{readers}</textarea>
+                }.into_any())}
+                <label class="check"><input type="checkbox" name="team" checked=team /><span>"Everyone on the OpenKnow team"</span></label>
+                <p class="muted small">"Changes also apply to sessions saved earlier."</p>
+                {(updating > 0).then(|| view! { <p class="muted small">{format!("Still updating the readers of {updating} saved sessions.")}</p> })}
+                <ErrorLine err/>
+                <div class="actions">
+                    <button class="primary">{if connected { "Save" } else { "Connect" }}</button>
+                    {connected.then(|| view! {
+                        <button type="button" class="danger-link" title="Saved sessions stay on OpenKnow, with their readers" on:click=remove>
+                            {move || if sure.get() { "Really disconnect? Saved sessions stay" } else { "Disconnect" }}
+                        </button>
+                    })}
+                    <button type="button" class="link" on:click=move |_| done.run(())>"Cancel"</button>
+                </div>
+            </form>
+        </Modal>
     }
 }
 
@@ -141,10 +235,11 @@ fn select_box(name: &'static str, options: Vec<(String, String)>, selected: Stri
 }
 
 #[component]
-fn AgentForm(ws: i64, agent: Option<Agent>, done: Callback<()>) -> impl IntoView {
+fn AgentForm(ws: i64, agent: Option<Agent>, connected: bool, done: Callback<()>) -> impl IntoView {
     let state = expect_context::<AppState>();
     let old = agent;
     let id = old.as_ref().map(|a| a.id);
+    let saves = old.as_ref().is_some_and(|a| a.openknow);
     let get = |f: fn(&Agent) -> &String| old.as_ref().map(|a| f(a).clone()).unwrap_or_default();
     let kind = RwSignal::new(old.as_ref().map_or("opencode".into(), |a| a.agent.clone()));
     let prov = RwSignal::new(old.as_ref().map_or("openrouter".into(), |a| a.provider.clone()));
@@ -189,7 +284,7 @@ fn AgentForm(ws: i64, agent: Option<Agent>, done: Callback<()>) -> impl IntoView
         let connections: Vec<_> = (0..names.len()).filter(|&i| !names[i].is_empty() || !urls[i].is_empty())
             .map(|i| serde_json::json!({ "name": names[i], "url": urls[i], "token": tokens[i] })).collect();
         let body = serde_json::json!({
-            "connections": connections,
+            "connections": connections, "openknow": data.has("openknow"),
             "username": text("username"), "display_name": text("name"), "agent": text("agent"), "provider": text("provider"),
             "model": text("model"), "instructions": text("instructions"), "api_key": text("key"),
             "time_limit_minutes": text("limit").parse::<u32>().unwrap_or(60),
@@ -272,6 +367,9 @@ fn AgentForm(ws: i64, agent: Option<Agent>, done: Callback<()>) -> impl IntoView
                     <span class="muted small">"For apps with an MCP server, like Shyup. Everyone who can give this agent tasks can use the app through it."</span>
                 </div>
                 {field("Stop a task after", select("limit", LIMITS.map(|l| (l.0.to_string(), l.1.to_string())).into(), limit.to_string(), |_| ()))}
+                {connected.then(|| view! {
+                    <label class="check"><input type="checkbox" name="openknow" checked=saves /><span>"Save its sessions to OpenKnow, direct messages too"</span></label>
+                }.into_any())}
                 {(!channels.is_empty()).then(|| view! {
                     <div class="field">"Add to channels"
                         <div class="checklist">{channels}</div>
@@ -319,6 +417,11 @@ pub fn Work(conv: i64, id: i64, start: api::Work) -> impl IntoView {
                 <button class="link small" aria-expanded=move || open.get().to_string() on:click=move |_| open.update(|o| *o = !*o)>
                     {move || if open.get() { "Hide steps" } else { "Show steps" }}
                 </button>
+                {move || work.with(|w| match w.session.as_str() {
+                    "saved" => view! { <a class="small" href=w.session_url.clone() target="_blank" rel="noopener noreferrer">"On OpenKnow"</a> }.into_any(),
+                    "failed" => view! { <span class="muted small">{format!("Not saved to OpenKnow: {}", w.session_error)}</span> }.into_any(),
+                    _ => ().into_any(),
+                })}
             </div>
             <Show when=move || open.get()>
                 <div class="steps"><div>

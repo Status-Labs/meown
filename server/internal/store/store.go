@@ -358,7 +358,8 @@ const messageCols = `m.id, m.conversation_id, m.author_id, m.body, m.client_id, 
 	(SELECT json_build_object('url', p.url, 'site', p.site, 'title', p.title, 'description', p.description,
 	        'image_only', p.image_only, 'width', p.width, 'height', p.height)
 	   FROM link_previews p WHERE p.message_id = m.id) AS preview,
-	(SELECT json_build_object('task_id', w.id, 'state', w.state, 'stopping', w.stop_requested)
+	(SELECT json_build_object('task_id', w.id, 'state', w.state, 'stopping', w.stop_requested,
+	        'session', w.session_state, 'session_url', w.session_url, 'session_error', w.session_error)
 	   FROM agent_tasks w WHERE w.status_message_id = m.id LIMIT 1) AS work`
 
 func scanMessage(r pgx.Row) (Message, error) {

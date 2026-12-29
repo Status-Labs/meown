@@ -121,6 +121,13 @@ pub struct Work {
     /// queued, running, done, stopped or failed
     pub state: String,
     pub stopping: bool,
+    /// Whether what it did was saved on OpenKnow: waiting, saved or failed, or empty.
+    #[serde(default)]
+    pub session: String,
+    #[serde(default)]
+    pub session_url: String,
+    #[serde(default)]
+    pub session_error: String,
 }
 
 impl Work {
@@ -260,6 +267,9 @@ pub struct Agent {
     pub key_hint: String,
     #[serde(default)]
     pub connections: Vec<Connection>,
+    /// Its sessions are saved on the workspace's OpenKnow server.
+    #[serde(default)]
+    pub openknow: bool,
 }
 
 /// Another app an agent can use. Only owners get the address and the token's end.
@@ -270,6 +280,23 @@ pub struct Connection {
     pub url: String,
     #[serde(default)]
     pub token_hint: String,
+}
+
+/// Where a workspace saves its agents' sessions, and who can read them.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct OpenKnow {
+    pub url: String,
+    pub account: String,
+    pub token_hint: String,
+    pub readers: Vec<String>,
+    pub team: bool,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct OpenKnowSettings {
+    pub openknow: Option<OpenKnow>,
+    /// Saved sessions that the current readers don't apply to yet.
+    pub updating: u32,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -638,6 +665,18 @@ pub async fn save_agent(token: &str, ws: i64, id: Option<i64>, body: &serde_json
         None => Request::post(&format!("{}/workspaces/{ws}/agents", base())),
     };
     send(authed(req, token).json(body)).await
+}
+
+pub async fn openknow(token: &str, ws: i64) -> Result<OpenKnowSettings, ApiError> {
+    send(authed(Request::get(&format!("{}/workspaces/{ws}/openknow", base())), token).build()).await
+}
+
+pub async fn save_openknow(token: &str, ws: i64, body: &serde_json::Value) -> Result<OpenKnowSettings, ApiError> {
+    send(authed(Request::put(&format!("{}/workspaces/{ws}/openknow", base())), token).json(body)).await
+}
+
+pub async fn delete_openknow(token: &str, ws: i64) -> Result<(), ApiError> {
+    send_empty(authed(Request::delete(&format!("{}/workspaces/{ws}/openknow", base())), token).build()).await
 }
 
 pub async fn agent_steps(token: &str, task: i64) -> Result<Steps, ApiError> {

@@ -52,13 +52,15 @@ type agents struct {
 	a     *API
 	queue chan store.Message
 	wake  chan struct{}
+	// sessions wakes SaveSessions.
+	sessions chan struct{}
 
 	mu         sync.Mutex
 	runnerSeen time.Time
 }
 
 func newAgents(a *API) *agents {
-	g := &agents{a: a, queue: make(chan store.Message, 1000), wake: make(chan struct{}, 1)}
+	g := &agents{a: a, queue: make(chan store.Message, 1000), wake: make(chan struct{}, 1), sessions: make(chan struct{}, 1)}
 	if a.opts.RunnerToken != "" {
 		go g.work() // one at a time, so a conversation's messages reach its agent in order
 	}
@@ -423,7 +425,7 @@ func (a *API) createAgent(w http.ResponseWriter, r *http.Request) {
 		name = req.Username
 	}
 	conns, ok := a.checkConnections(w, r, req.Connections, nil)
-	if !ok {
+	if !ok || !a.canSaveSessions(w, r, id, req.OpenKnow) {
 		return
 	}
 	ag, err := a.store.CreateAgent(r.Context(), id, currentUser(r).ID, req.Username, name, newToken(), req.AgentConfig, keyHint(req.APIKey),
@@ -475,7 +477,7 @@ func (a *API) updateAgent(w http.ResponseWriter, r *http.Request) {
 		name = old.DisplayName
 	}
 	seal, ok := a.checkConnections(w, r, req.Connections, old.Connections)
-	if !ok {
+	if !ok || !a.canSaveSessions(w, r, old.WorkspaceID, req.OpenKnow) {
 		return
 	}
 	var conns []store.Connection
@@ -861,6 +863,7 @@ func (a *API) finishTask(w http.ResponseWriter, r *http.Request) {
 			text += ": " + cut(s, 1000)
 		}
 		a.agents.status(r.Context(), t, text)
+		a.agents.wakeSessions()
 	}
 	writeJSON(w, http.StatusOK, finishResponse{Finished: finished})
 }
