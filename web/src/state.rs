@@ -663,7 +663,7 @@ impl AppState {
             for m in page {
                 match list.iter_mut().find(|u| u.id == Some(m.id) || (m.author_id == me && m.client_id.as_deref() == Some(u.key.as_str()))) {
                     Some(u) => {
-                        if u.body != m.body || u.reactions != m.reactions || u.edited != m.edited_at.is_some() || u.id.is_none() {
+                        if u.body != m.body || u.work != m.work || u.reactions != m.reactions || u.edited != m.edited_at.is_some() || u.id.is_none() {
                             u.update_from(m);
                         }
                         u.id = Some(m.id);
