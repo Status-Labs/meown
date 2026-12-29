@@ -137,6 +137,24 @@ if (await a.locator('.work .stop:visible').count()) throw new Error('a stopped t
 await shot(a, 'agent-stopped');
 step('steps are still there after a reload, and the Stop button stops a task');
 
+await send(a, `@${agent} once more`);
+await a.waitForSelector('.msg:has-text("Waiting to start")');
+const third = await runner('/claim');
+await a.waitForSelector('.msg:has-text("Starting…")');
+await a.waitForTimeout(1300); // the cache saves within a second
+await a.reload();
+await a.click('.conv.channel:has-text("general")');
+await a.waitForSelector('.msg:has-text("Starting…") .work button:text("Hide steps")');
+await a.locator('.work .stop:visible').waitFor();
+await a.waitForTimeout(1300);
+await a.goto('about:blank');
+await runner(`/tasks/${third.id}/finish`, { after: third.inputs[0].id, state: 'done', summary: '1s' });
+await a.goto(URL);
+await a.click('.conv.channel:has-text("general")');
+await a.waitForSelector('.msg:has-text("Finished (1s)") .work button:text("Show steps")');
+if (await a.locator('.work .stop:visible').count()) throw new Error('a task that finished while away can be stopped');
+step('a reload shows whether an agent is still working, not what the cache remembers');
+
 await a.click('.section.ws button[title="AI agents"]');
 await a.click('.modal button:text("Edit")');
 await a.click('.modal button:text("Remove agent")');
@@ -144,7 +162,7 @@ await a.click('.modal button:text("Really remove?")');
 await a.waitForSelector('.modal button:text("New agent")');
 if (await a.locator('.modal .people li').count()) throw new Error('agent still listed');
 await a.click('.modal summary:text("Removed agents")');
-await a.waitForSelector('.modal .removed:has-text("Tasks: 2. Removed")');
+await a.waitForSelector('.modal .removed:has-text("Tasks: 3. Removed")');
 await shot(a, 'agent-removed-list');
 step('removed it; the owner still sees its record');
 

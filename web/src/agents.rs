@@ -306,6 +306,9 @@ pub fn Work(conv: i64, id: i64, start: api::Work) -> impl IntoView {
     let work = Memo::new(move |_| {
         state.messages.with(|all| all.get(&conv)?.iter().find(|u| u.id == Some(id)).and_then(|u| u.work.clone())).unwrap_or(start.clone())
     });
+    // After a reload, it's known to be working once the server has said so.
+    let active = Memo::new(move |_| work.with(api::Work::active));
+    Effect::new(move |_| if active.get() { open.set(true) });
     Effect::new(move |_| if open.get() { state.load_steps(task) });
     let seqs = move || state.steps.with(|all| all.get(&task).map(|l| l.keys().copied().collect::<Vec<_>>()).unwrap_or_default());
     view! {

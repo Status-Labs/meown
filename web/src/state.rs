@@ -278,7 +278,9 @@ impl AppState {
             keep.iter()
                 .filter(|id| !self.has_newer.with_untracked(|h| h.contains_key(id)))
                 .filter_map(|id| all.get(id).map(|l| {
-                    let sent: Vec<UiMessage> = l.iter().filter(|u| u.status == Status::Sent).cloned().collect();
+                    let mut sent: Vec<UiMessage> = l.iter().filter(|u| u.status == Status::Sent).cloned().collect();
+                    // An agent may have finished by the time this is read, so only the server says it's working.
+                    sent.iter_mut().filter_map(|u| u.work.as_mut()).filter(|w| w.active()).for_each(|w| w.state = "unknown".into());
                     (*id, sent[sent.len().saturating_sub(CACHE_MESSAGES)..].to_vec())
                 }))
                 .collect()
@@ -661,7 +663,7 @@ impl AppState {
             for m in page {
                 match list.iter_mut().find(|u| u.id == Some(m.id) || (m.author_id == me && m.client_id.as_deref() == Some(u.key.as_str()))) {
                     Some(u) => {
-                        if u.body != m.body || u.reactions != m.reactions || u.edited != m.edited_at.is_some() || u.id.is_none() {
+                        if u.body != m.body || u.work != m.work || u.reactions != m.reactions || u.edited != m.edited_at.is_some() || u.id.is_none() {
                             u.update_from(m);
                         }
                         u.id = Some(m.id);
