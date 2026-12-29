@@ -56,9 +56,15 @@ func NewWith(t *testing.T, opts api.Options) (*httptest.Server, *store.Store) {
 		t.Fatal(err)
 	}
 	mux := http.NewServeMux()
-	api.New(st, hub.New(), blobs, []byte("test-secret"), slog.New(slog.NewTextHandler(io.Discard, nil)), opts).Routes(mux)
+	a := api.New(st, hub.New(), blobs, []byte("test-secret"), slog.New(slog.NewTextHandler(io.Discard, nil)), opts)
+	a.Routes(mux)
+	saving, stop := context.WithCancel(ctx)
+	saved := make(chan struct{})
+	go func() { a.SaveSessions(saving); close(saved) }()
 	srv := httptest.NewServer(api.CORS(mux))
 	t.Cleanup(func() {
+		stop()
+		<-saved
 		srv.Close()
 		st.Close()
 		conn.Exec(ctx, "DROP DATABASE "+name+" WITH (FORCE)")

@@ -96,6 +96,7 @@ func run(log *slog.Logger) error {
 	a.Routes(mux)
 	go a.Janitor(ctx)
 	go a.WatchAgentTasks(ctx)
+	go a.SaveSessions(ctx)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) })
 	// readyz also checks the database, for deploy health checks and uptime monitors.
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {

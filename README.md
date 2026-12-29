@@ -159,6 +159,7 @@ Errors: `{"error":{"code","message"}}`. The machine-readable version is `/api/v1
 | POST | /api/v1/bots/{id}/credentials | owner revokes the bot's tokens; new token and webhook secret |
 | GET / POST | /api/v1/conversations/{id}/commands | slash commands here; run `{command, text}` → `{message}` (the bot's reply, if any) |
 | GET / POST | /api/v1/workspaces/{id}/agents | AI agents: list; owner creates `{username, display_name?, agent, provider, model, api_key, instructions?, time_limit_minutes?}` |
+| GET / PUT / DELETE | /api/v1/workspaces/{id}/openknow | owner connects [OpenKnow](https://github.com/Status-Labs/openknow), where agents with `openknow: true` save their sessions: `{url, token?, readers: [email], team}` |
 | PUT / DELETE | /api/v1/agents/{id} | owner changes an agent (`api_key` optional), or removes it |
 | GET | /api/v1/events | WebSocket, `?token=`; events `message.created`, `conversation.created`, `conversation.updated`, `workspace.joined`, `workspace.left`, `user.updated`, `agent.steps`, `message.updated`, `message.deleted`, `conversation.read`, `typing`, `presence` |
 

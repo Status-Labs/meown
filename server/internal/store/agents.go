@@ -16,6 +16,8 @@ type AgentConfig struct {
 	Model            string `json:"model"`
 	Instructions     string `json:"instructions"`
 	TimeLimitMinutes int    `json:"time_limit_minutes"`
+	// OpenKnow saves what it does in each task on the workspace's OpenKnow server.
+	OpenKnow bool `json:"openknow"`
 }
 
 // Agent is a bot run by an AI coding agent.
@@ -79,7 +81,7 @@ type AgentInput struct {
 	Text      string `json:"text"`
 }
 
-const agentCols = userCols + `, b.workspace_id, a.agent, a.provider, a.model, a.instructions, a.time_limit_minutes, a.key_hint, a.connections`
+const agentCols = userCols + `, b.workspace_id, a.agent, a.provider, a.model, a.instructions, a.time_limit_minutes, a.openknow, a.key_hint, a.connections`
 
 const agentFrom = ` FROM agents a JOIN bots b ON b.user_id = a.bot_id JOIN users u ON u.id = a.bot_id `
 
@@ -87,7 +89,7 @@ func scanAgent(r pgx.Row, extra ...any) (Agent, error) {
 	var a Agent
 	var conns []byte
 	var err error
-	a.User, err = scanUser(r, append([]any{&a.WorkspaceID, &a.Agent, &a.Provider, &a.Model, &a.Instructions, &a.TimeLimitMinutes, &a.KeyHint, &conns}, extra...)...)
+	a.User, err = scanUser(r, append([]any{&a.WorkspaceID, &a.Agent, &a.Provider, &a.Model, &a.Instructions, &a.TimeLimitMinutes, &a.OpenKnow, &a.KeyHint, &conns}, extra...)...)
 	if err != nil {
 		return a, err
 	}
@@ -110,8 +112,8 @@ func (s *Store) CreateAgent(ctx context.Context, wsID, createdBy int64, username
 			return err
 		}
 		key, conns := seal(id)
-		_, err = tx.Exec(ctx, `INSERT INTO agents (bot_id, agent, provider, model, instructions, time_limit_minutes, api_key, key_hint, connections)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`, id, c.Agent, c.Provider, c.Model, c.Instructions, c.TimeLimitMinutes, key, keyHint, connectionsJSON(conns))
+		_, err = tx.Exec(ctx, `INSERT INTO agents (bot_id, agent, provider, model, instructions, time_limit_minutes, api_key, key_hint, connections, openknow)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`, id, c.Agent, c.Provider, c.Model, c.Instructions, c.TimeLimitMinutes, key, keyHint, connectionsJSON(conns), c.OpenKnow)
 		return err
 	})
 	if err != nil {
@@ -166,8 +168,8 @@ func (s *Store) UpdateAgent(ctx context.Context, id int64, displayName string, c
 		if _, err := tx.Exec(ctx, `UPDATE users SET display_name = $2 WHERE id = $1`, id, displayName); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `UPDATE agents SET agent = $2, provider = $3, model = $4, instructions = $5, time_limit_minutes = $6
-			WHERE bot_id = $1`, id, c.Agent, c.Provider, c.Model, c.Instructions, c.TimeLimitMinutes); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE agents SET agent = $2, provider = $3, model = $4, instructions = $5, time_limit_minutes = $6, openknow = $7
+			WHERE bot_id = $1`, id, c.Agent, c.Provider, c.Model, c.Instructions, c.TimeLimitMinutes, c.OpenKnow); err != nil {
 			return err
 		}
 		if conns != nil {
@@ -285,6 +287,11 @@ func (s *Store) AgentInputs(ctx context.Context, taskID, after int64) ([]AgentIn
 	})
 }
 
+// saveSession marks a task that ends (agent_tasks t) to be saved on OpenKnow, if its agent's are.
+// Tasks from before the workspace was connected never are.
+const saveSession = `session_state = CASE WHEN (SELECT a.openknow AND EXISTS (SELECT 1 FROM openknow o WHERE o.workspace_id = b.workspace_id)
+	FROM agents a JOIN bots b ON b.user_id = a.bot_id WHERE a.bot_id = t.bot_id) THEN 'waiting' ELSE '' END, session_next = now()`
+
 // FinishAgentTask ends a runner's task. A task isn't done while it has messages the runner
 // hasn't seen (after input id after): then finished is false and the runner carries on.
 func (s *Store) FinishAgentTask(ctx context.Context, id int64, runner, state string, after int64) (t AgentTask, finished bool, err error) {
@@ -302,7 +309,7 @@ func (s *Store) FinishAgentTask(ctx context.Context, id int64, runner, state str
 			}
 		}
 		finished = true
-		_, err := tx.Exec(ctx, `UPDATE agent_tasks SET state = $2, finished_at = now() WHERE id = $1`, id, state)
+		_, err := tx.Exec(ctx, `UPDATE agent_tasks t SET state = $2, finished_at = now(), `+saveSession+` WHERE id = $1`, id, state)
 		return err
 	})
 	return t, finished && err == nil, err
@@ -310,7 +317,7 @@ func (s *Store) FinishAgentTask(ctx context.Context, id int64, runner, state str
 
 // ExpireAgentTasks fails tasks whose runner has gone quiet, and tasks no runner ever took.
 func (s *Store) ExpireAgentTasks(ctx context.Context, quiet, waiting time.Duration) ([]AgentTask, error) {
-	rows, err := s.db.Query(ctx, `UPDATE agent_tasks t SET state = 'failed', finished_at = now()
+	rows, err := s.db.Query(ctx, `UPDATE agent_tasks t SET state = 'failed', finished_at = now(), `+saveSession+`
 		WHERE (state = 'running' AND seen_at < now() - $1::interval) OR (state = 'queued' AND created_at < now() - $2::interval)
 		RETURNING `+taskCols, quiet, waiting)
 	if err != nil {

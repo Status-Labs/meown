@@ -68,6 +68,30 @@ await a.click('.modal button:text("Edit")');
 await a.waitForSelector('input[name=conn_token][placeholder*="6789"]');
 await a.click('.modal button:text("Save")');
 await a.waitForSelector('.modal button:text("New agent")');
+
+const sessions = [];
+const know = http.createServer(async (req, res) => {
+  let body = '';
+  for await (const part of req) body += part;
+  if (req.url === '/api/traces') sessions.push(JSON.parse(body));
+  res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(req.url === '/api/me'
+    ? { email: 'agents@acme.test', role: 'member', kind: 'bot' } : { id: 'abc', grants: ['ann@acme.test'], team: false }));
+});
+await new Promise(r => know.listen(0, '127.0.0.1', r));
+know.unref(); // so it doesn't keep this test from ending
+await a.click('.modal button:text("Save sessions to OpenKnow")');
+await a.fill('input[name=url]', `http://127.0.0.1:${know.address().port}`);
+await a.fill('input[name=token]', 'okt_test_0123456789');
+await a.click('.modal button:text("Connect")');
+await a.waitForSelector('.modal .error:has-text("add at least one reader")');
+await a.fill('textarea[name=readers]', 'ann@acme.test');
+await shot(a, 'openknow');
+await a.click('.modal button:text("Connect")');
+await a.click('.modal button:text("Edit")');
+await a.check('input[name=openknow]');
+await a.click('.modal button:text("Save")');
+await a.waitForSelector('.modal .people:has-text("saved to OpenKnow")');
+step('connected OpenKnow and turned it on for the agent');
 await a.click('.modal button:text("Edit")');
 await a.click('.modal button[title="Remove connection"]');
 await a.click('.modal button:text("Save")');
@@ -116,6 +140,8 @@ await runner(`/tasks/${task.id}/answer`, { turn: 1, text: 'There are 12 files.' 
 await runner(`/tasks/${task.id}/finish`, { after: task.inputs[0].id, state: 'done', summary: '5s, 2 steps' });
 await a.waitForSelector('.msg:has-text("Finished (5s, 2 steps)")');
 await a.waitForSelector('.msg:has-text("There are 12 files.")');
+await a.waitForSelector('.work a:text("On OpenKnow")');
+if (sessions[0].grants.join() !== 'ann@acme.test' || !JSON.stringify(sessions[0].trace).includes('List files')) throw new Error('saved ' + JSON.stringify(sessions));
 await shot(a, 'agent-task');
 step('a mention started a task; progress and the answer appeared');
 

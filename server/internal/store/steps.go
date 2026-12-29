@@ -13,6 +13,11 @@ type AgentWork struct {
 	TaskID   int64  `json:"task_id"`
 	State    string `json:"state"`    // queued, running, done, stopped or failed
 	Stopping bool   `json:"stopping"` // someone asked it to stop
+	// Session says whether what it did was saved on OpenKnow: waiting, saved or failed, or empty if
+	// it isn't to be. SessionURL is where, and SessionError why not.
+	Session      string `json:"session"`
+	SessionURL   string `json:"session_url"`
+	SessionError string `json:"session_error"`
 }
 
 // AgentStep is one thing an agent did in a task. Seq orders them; a step can still change while
