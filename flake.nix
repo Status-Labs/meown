@@ -90,6 +90,20 @@
         default = meown-server;
       });
 
+      # Mobile app tools (nix/mobile.nix). `nix develop .#mobile`: JDK and Android SDK.
+      # `nix develop .#mobile-emulator`: also an emulator and `meown-emulator` (about 2 GB more).
+      # `nix run .#try-mobile`: database, server and the app in an emulator, in one go.
+      devShells = forAll (pkgs:
+        let m = import ./nix/mobile.nix { inherit nixpkgs pkgs; };
+        in { mobile = m.shell; mobile-emulator = m.emulatorShell; });
+
+      apps = forAll (pkgs: {
+        try-mobile = {
+          type = "app";
+          program = "${(import ./nix/mobile.nix { inherit nixpkgs pkgs; }).try-mobile}/bin/try-mobile";
+        };
+      });
+
       nixosModules.meown = import ./nix/module.nix self;
       nixosModules.runner = import ./nix/runner-module.nix self;
       nixosModules.default = self.nixosModules.meown;
