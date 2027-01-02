@@ -79,3 +79,19 @@ jobs:
           sudo udevadm trigger --name-match=kvm
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
       - run: nix flake check -L
+
+  mobile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+            ~/.konan
+          key: mobile-${{ hashFiles('mobile/gradle/libs.versions.toml', 'mobile/gradle/wrapper/gradle-wrapper.properties') }}
+      # Tests, the Android app, and the iOS code compiled for iOS (linking it needs a Mac).
+      - run: nix develop .#mobile -c sh -c 'cd mobile && ./gradlew --console=plain :shared:testAndroidHostTest :androidApp:assembleDebug :shared:compileKotlinIosArm64'

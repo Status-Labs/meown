@@ -1,7 +1,8 @@
 # Meown
 
 Fast, simple, self-hosted chat: DMs, workspaces and channels, custom bots, and an API made for
-scripts and AI agents. Web, desktop (Linux) and command-line clients.
+scripts and AI agents. Web, desktop (Linux), mobile (Android and iOS, early) and command-line
+clients.
 
 Meown is young: expect rough edges and breaking changes. See the [plan](docs/PLAN.md) and
 [roadmap](docs/ROADMAP.md).
@@ -10,6 +11,7 @@ Meown is young: expect rough edges and breaking changes. See the [plan](docs/PLA
 - `server/`: Go API (REST + WebSocket events), Postgres
 - `web/`: Rust + Leptos web client (WASM), built with Trunk
 - `desktop/`: Tauri 2 shell around the same web UI (native notifications, remembers window size)
+- `mobile/`: Android and iOS apps in Kotlin Multiplatform and Compose (early; see `mobile/README.md`)
 - `bots/`: demo bots in plain Python, started with `make bot`
 - `agents/`: runs AI agents in containers (prototype; see `agents/README.md`)
 - `site/`: the public website, https://meown.io (plain HTML; `nix build .#meown-site`)
