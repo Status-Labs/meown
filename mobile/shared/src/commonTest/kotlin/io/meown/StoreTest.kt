@@ -12,6 +12,8 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
+import io.meown.api.AgentStep
+import io.meown.api.AgentSteps
 import io.meown.api.Event
 import io.meown.api.MeownApi
 import io.meown.api.json
@@ -60,6 +62,10 @@ private class FakeServer {
             ok(msg(nextId++, 1, body["body"]!!.jsonPrimitive.content, body["client_id"]!!.jsonPrimitive.content))
         }
         req.url.encodedPath == "/api/v1/conversations/10/read" -> respond("", HttpStatusCode.NoContent)
+        req.url.encodedPath == "/api/v1/agent-tasks/4/steps" -> ok(
+            """{"task_id":4,"steps":[{"seq":1,"kind":"thought","output":"old"},{"seq":2,"kind":"text","output":"from the server"}]}""",
+        )
+        req.url.encodedPath == "/api/v1/agent-tasks/4/stop" -> respond("", HttpStatusCode.NoContent)
         else -> respond("""{"error":{"code":"not_found","message":"no such thing"}}""", HttpStatusCode.NotFound, jsonHeaders)
     }.also { requests += "${req.method.value} ${req.url.encodedPath}" }
 
@@ -184,6 +190,37 @@ class StoreTest {
         try {
             assertEquals("Wrong username or password.", store.signIn("x.example", "ada", "nope", signup = false))
             assertNull(store.state.value.session)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun followsAndStopsAnAgent() = runTest {
+        val server = FakeServer()
+        val http = server.client()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val store = AppStore(MemorySessionStorage(), { s, t -> MeownApi(s, t, http) }, scope)
+        try {
+            assertNull(store.signIn("chat.example.com", "ada", "pw", signup = false))
+            fun step(seq: Int, out: String) = Event.AgentStepsChanged(AgentSteps(4, listOf(AgentStep(seq, "thought", output = out))))
+
+            // Steps of tasks nobody opened aren't kept.
+            store.onEvent(step(1, "ignored"))
+            assertNull(store.state.value.steps[4])
+
+            // An event that beats the first load wins over the server's older copy.
+            store.loadSteps(4)
+            store.onEvent(step(1, "new"))
+            var s = store.await("steps") { 2 in it.steps[4].orEmpty() }
+            assertEquals(mapOf(1 to "new", 2 to "from the server"), s.steps[4]!!.mapValues { it.value.output })
+
+            // Later ones arrive as events.
+            store.onEvent(step(3, "more"))
+            assertEquals(listOf(1, 2, 3), store.state.value.steps[4]!!.keys.sorted())
+
+            store.stopAgent(4)
+            withContext(Dispatchers.Default) { withTimeout(5_000) { while ("POST /api/v1/agent-tasks/4/stop" !in server.requests) kotlinx.coroutines.delay(10) } }
         } finally {
             scope.cancel()
         }

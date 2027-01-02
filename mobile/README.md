@@ -5,7 +5,8 @@ Early: it covers the everyday chat loop, not everything the web client does yet.
 
 ## What it does
 - Sign in or make an account on any Meown server (the address is remembered, the session kept)
-- Conversations, newest first, with unread counts; filter by DMs or workspace; pull to refresh
+- Home shows one workspace at a time, like its part of the web sidebar: channels, projects, then
+  direct messages, with unread counts. Tap the workspace name to switch; pull to refresh
 - Messages live over the event socket, grouped like the web client, with a line between days;
   older ones load as you scroll up
 - Send right away, with a retry when sending fails (`client_id`, so retries never duplicate)
@@ -13,9 +14,13 @@ Early: it covers the everyday chat loop, not everything the web client does yet.
 - Typing indicators both ways, online dots, read state shared with your other devices
 - Images inline (thumbnails), other files and link previews open in the browser
 - Reconnects with backoff, and re-syncs open conversations after a reconnect or when the app returns
+- Projects: a board with a tab per status, a "Mine" filter, long-press to move a task, new tasks.
+  A task opens as its discussion, with status, assignee and priority at the top
+- AI agents: give a task to one (or mention it) to start it. Under its progress message, Stop it, or
+  follow its thoughts, tool calls and their output live
 
 Not yet: push notifications (the server has nothing to send them with yet), uploads, search,
-slash commands, workspace and channel management, agents, projects and tasks, the light theme.
+slash commands, managing workspaces, channels, projects and agents, the light theme.
 
 ## Layout
 - `shared/`: everything but the app shells

@@ -354,6 +354,7 @@ private fun MessageRow(
             if (cm.status == SendStatus.Failed) {
                 Text("Not sent. Tap for options.", color = tokens.destructive, style = MaterialTheme.typography.bodySmall)
             }
+            m.work?.let { if (!state.isGuest(conv)) WorkPanel(store, state, it) }
             if (m.reactions.isNotEmpty()) {
                 FlowRow(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     for (r in m.reactions) {

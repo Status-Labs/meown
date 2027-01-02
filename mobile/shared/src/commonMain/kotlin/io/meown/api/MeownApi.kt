@@ -229,6 +229,15 @@ class MeownApi(
             for ((k, v) in fields) put(k, v)
         })
 
+    // ---- AI agents ----
+
+    /** What an agent did in a task; the id is in its progress message's work. */
+    suspend fun agentSteps(task: Long): AgentSteps = get("/agent-tasks/$task/steps")
+
+    suspend fun stopAgent(task: Long) {
+        call(HttpMethod.Post, "/agent-tasks/$task/stop")
+    }
+
     // ---- live events ----
 
     /**

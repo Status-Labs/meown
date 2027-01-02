@@ -66,7 +66,10 @@ class ModelTest {
         assertEquals(Event.Typing(3, 2), Event.parse("""{"type":"typing","data":{"conversation_id":3,"user_id":2}}"""))
         assertEquals(Event.PresenceChanged(2, true), Event.parse("""{"type":"presence","data":{"user_id":2,"online":true}}"""))
         assertEquals(Event.Read(3, 9), Event.parse("""{"type":"conversation.read","data":{"conversation_id":3,"last_read_id":9}}"""))
-        assertNull(Event.parse("""{"type":"agent.steps","data":{}}"""))
+        val steps = Event.parse("""{"type":"agent.steps","data":{"task_id":4,"steps":[{"seq":1,"kind":"tool","title":"Read file","input":"a.go","output":"","status":"in_progress"}]}}""")
+        assertIs<Event.AgentStepsChanged>(steps)
+        assertEquals(4, steps.steps.task_id)
+        assertEquals("Read file", steps.steps.steps.single().title)
         assertNull(Event.parse("not json"))
     }
 

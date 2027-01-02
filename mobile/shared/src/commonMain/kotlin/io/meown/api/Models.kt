@@ -60,6 +60,24 @@ data class Work(val task_id: Long, val state: String, val stopping: Boolean = fa
     val active: Boolean get() = state == "queued" || state == "running"
 }
 
+/** One thing an AI agent did in a task. */
+@Serializable
+data class AgentStep(
+    val seq: Int,
+    /** thought, text (what it said) or tool */
+    val kind: String,
+    /** What a tool is doing, or empty. */
+    val title: String = "",
+    val input: String = "",
+    /** What the tool answered, or the text of a thought or text. */
+    val output: String = "",
+    /** For tools: pending, in_progress, completed or failed. */
+    val status: String = "",
+)
+
+@Serializable
+data class AgentSteps(val task_id: Long, val steps: List<AgentStep> = emptyList())
+
 @Serializable
 data class Message(
     val id: Long,

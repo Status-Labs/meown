@@ -2,6 +2,8 @@ package io.meown.state
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import io.meown.api.AgentStep
+import io.meown.api.AgentSteps
 import io.meown.api.ApiException
 import io.meown.api.Conversation
 import io.meown.api.Event
@@ -74,8 +76,13 @@ data class UiState(
     val tasks: Map<Long, List<Task>> = emptyMap(),
     /** Who can be given tasks in a workspace: its owners and members (bots come from the project). */
     val people: Map<Long, List<User>> = emptyMap(),
+    /** What AI agents did, by task and step, for the tasks whose steps were opened. */
+    val steps: Map<Long, Map<Int, AgentStep>> = emptyMap(),
 ) {
     val me: Long get() = session?.user?.id ?: 0
+
+    /** Guests can't watch or stop agents. */
+    fun isGuest(c: Conversation?): Boolean = c?.workspace_id?.let { w -> workspaces.any { it.id == w && it.role == "guest" } } ?: false
 
     fun conversation(id: Long) = conversations.firstOrNull { it.id == id }
 
@@ -576,7 +583,33 @@ class AppStore(
             if (!t.loaded) continue
             launchApi { api -> reconcile(conv, api.messages(conv)) }
         }
+        // Steps sent while the socket was down are missing.
+        for (task in state.value.steps.keys) fetchSteps(task)
     }
+
+    // ---- what AI agents do ----
+
+    /** Loads an agent's steps, once. Later ones arrive as events. */
+    fun loadSteps(task: Long) {
+        if (task in state.value.steps) return
+        _state.update { it.copy(steps = it.steps + (task to emptyMap())) }
+        fetchSteps(task)
+    }
+
+    private fun fetchSteps(task: Long) = launchApi { api ->
+        val got = api.agentSteps(task)
+        // One that's there came as an event, so it's newer.
+        _state.update { s -> s.copy(steps = s.steps + (task to got.steps.associateBy { it.seq } + s.steps[task].orEmpty())) }
+    }
+
+    private fun addSteps(e: AgentSteps) = _state.update { s ->
+        // Only for tasks someone has looked at; the rest load when they're opened.
+        val have = s.steps[e.task_id] ?: return@update s
+        s.copy(steps = s.steps + (e.task_id to have + e.steps.associateBy { it.seq }))
+    }
+
+    /** Asks the agent to stop; its progress message says when it has. */
+    fun stopAgent(task: Long) = launchApi { api -> api.stopAgent(task) }
 
     /** Applies the server's latest page: new and edited messages, and deletes within it. */
     private fun reconcile(conv: Long, page: List<Message>) = _state.update { s ->
@@ -627,6 +660,7 @@ class AppStore(
                     conversations = s.conversations.map { it.copy(members = it.members.fix(), former_members = it.former_members.fix()) },
                 )
             }
+            is Event.AgentStepsChanged -> addSteps(e.steps)
             is Event.Typing -> setTyping(e.conversationId, e.userId)
             is Event.PresenceChanged -> _state.update { s -> s.copy(online = if (e.online) s.online + e.userId else s.online - e.userId) }
             is Event.Read -> {

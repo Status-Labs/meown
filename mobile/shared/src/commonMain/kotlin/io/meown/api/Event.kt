@@ -18,6 +18,8 @@ sealed interface Event {
     data class UserUpdated(val user: User) : Event
     data class TaskUpdated(val task: Task) : Event
     data class ProjectUpdated(val project: Project) : Event
+    /** New or changed steps of an AI agent's task. */
+    data class AgentStepsChanged(val steps: AgentSteps) : Event
     data class Typing(val conversationId: Long, val userId: Long) : Event
     data class PresenceChanged(val userId: Long, val online: Boolean) : Event
 
@@ -34,6 +36,7 @@ sealed interface Event {
                 "message.created", "task.message" -> MessageCreated(data.decode())
                 "task.updated" -> TaskUpdated(data.decode())
                 "project.updated" -> ProjectUpdated(data.decode())
+                "agent.steps" -> AgentStepsChanged(data.decode())
                 "message.updated" -> MessageUpdated(data.decode())
                 "message.deleted" -> ids().let { MessageDeleted(it.conversation_id, it.id) }
                 "conversation.created", "conversation.updated" -> ConversationChanged(data.decode())
